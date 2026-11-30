@@ -1372,6 +1372,13 @@ export function App() {
         {screen === 'home' && (
           <div className="home-actions">
             <h2 className="journey-title">{ui.home}</h2>
+            {!Capacitor.isNativePlatform() && (
+              <section className="card-panel" aria-label="Sample demo">
+                <strong>Sample demo</strong>
+                <p>Try a sample lab report or medical bill in your browser.</p>
+                <a href="https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-medical-bill-preview/SwasthyaSaathi-AI-medical-bill-debug.apk">Download the Android APK for live scans and photo import</a>
+              </section>
+            )}
             <button id="btn-home-scan-lab" className="journey-action" onClick={() => void enterScanJourney('lab')}>
               <FlaskConical size={33} /><span>{ui.scanLab}</span><ChevronRight size={23} />
             </button>
@@ -1553,7 +1560,7 @@ export function App() {
             {/* Sample / Printable Clinical Test Sheets (Camera-denied fallback & deterministic verification) */}
             {showSamplePicker && !frozenCapture && (
               <div className="card-panel">
-                <div style={{ fontWeight: 800, marginBottom: 8 }}>{s.useSampleDocument}</div>
+                <div style={{ fontWeight: 800, marginBottom: 8 }}>{Capacitor.isNativePlatform() ? s.useSampleDocument : "Sample demo"}</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {SAMPLE_FIXTURES.filter((fx) => documentKind === 'lab' ? fx.id.includes('lab') : fx.id === 'fictional_medical_bill').map((fx) => (
                     <button
