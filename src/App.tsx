@@ -94,6 +94,7 @@ export function App() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const micOperation = useRef(false);
   const [micBusy, setMicBusy] = useState(false);
+  const [micIssue, setMicIssue] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [holdRecordingActive, setHoldRecordingActive] = useState(false);
   const [disclosureKind, setDisclosureKind] = useState<OutboundDisclosureKind>(null);
@@ -1060,6 +1061,7 @@ export function App() {
     if (micOperation.current) return;
     micOperation.current = true;
     setMicBusy(true);
+    setMicIssue(null);
     const generation = scanGeneration.current;
     try {
       if (isRecording) {
@@ -1073,9 +1075,11 @@ export function App() {
           // Release the mic button before the assistant starts a potentially long spoken reply.
           void handleUnifiedUserUtterance(stt.transcript).catch(() => setCaption(speechRetry[language]));
         } else if (screen === 'measure') {
+          setMicIssue(stt.error ?? 'STT_EMPTY_TRANSCRIPT');
           void processMeasurementInput('').catch(() => setCaption(speechRetry[language]));
         } else {
-          void speakAndCaption(speechRetry[language]);
+          setMicIssue(stt.error ?? 'STT_EMPTY_TRANSCRIPT');
+          setCaption(speechRetry[language]);
         }
         return;
       }
@@ -1086,6 +1090,7 @@ export function App() {
         const perm = await SwasthyaOcr.requestMicrophoneAccess();
         setMicPermission(perm.microphone);
         if (perm.microphone !== 'granted') {
+          setMicIssue('MIC_PERMISSION_DENIED');
           setCaption(s.micDeniedInfo);
           return;
         }
@@ -1094,9 +1099,11 @@ export function App() {
       if (result.started) {
         setIsRecording(true);
       } else {
+        setMicIssue(result.error ?? 'MIC_UNAVAILABLE');
         setCaption(speechRetry[language]);
       }
     } catch {
+      setMicIssue('MIC_UNAVAILABLE');
       setCaption(speechRetry[language]);
     } finally {
       micOperation.current = false;
@@ -2005,6 +2012,9 @@ export function App() {
 
       {/* Bottom Dock: Microphone + Unified Typed Input (routes typed & spoken through exact same flow!) */}
       <footer className="input-dock">
+        {micIssue && <div className="voice-source" role="status">
+          {speechRetry[language]} <span>({micIssue})</span>
+        </div>}
         {voiceSource && <div className="voice-source" aria-live="polite">
           {{ 'sarvam-bulbul': 'Sarvam Bulbul · Cloud voice', 'android-tts': 'Android · Built-in voice',
             'web-speech': 'WebView · Device voice', 'caption-only': 'Text only · Voice unavailable' }[voiceSource]}

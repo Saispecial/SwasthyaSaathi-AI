@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { SUPPORTED_LANGUAGES, type LanguageCode } from '../i18n/languages';
 import { SwasthyaOcr } from '../plugins/swasthyaOcr';
+import { NativeMicrophone } from '../plugins/nativeMicrophone';
 import { synthesizeSpeechBulbulApi, transcribeAudioSaarasApi } from '../services/apiClient';
 
 export type VoiceSource = 'sarvam-bulbul' | 'android-tts' | 'web-speech' | 'caption-only';
@@ -250,6 +251,15 @@ class SpeechController {
       }
     }
 
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await NativeMicrophone.start();
+        return { started: true };
+      } catch (error) {
+        return { started: false, error: microphoneError(error) };
+      }
+    }
+
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       return { started: false, error: 'MIC_UNSUPPORTED' };
     }
@@ -287,6 +297,16 @@ class SpeechController {
     transcript?: string;
     error?: string;
   }> {
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const { wavBase64 } = await NativeMicrophone.stop();
+        const pcm = Uint8Array.from(atob(wavBase64), (char) => char.charCodeAt(0));
+        return await this.transcribe(new Blob([pcm], { type: 'audio/wav' }), lang);
+      } catch (error) {
+        return { ok: false, error: microphoneError(error) };
+      }
+    }
+
     const recorder = this.mediaRecorder;
     if (!recorder) {
       return { ok: false, error: 'NOT_RECORDING' };
@@ -317,11 +337,26 @@ class SpeechController {
       return { ok: false, error: 'AUDIO_EMPTY' };
     }
 
-    return transcribeAudioSaarasApi({
-      audioBlob: blob,
-      languageCode: lang,
-    });
+    return this.transcribe(blob, lang);
   }
+
+  private async transcribe(blob: Blob, lang?: LanguageCode) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 16000);
+    try {
+      const outcome = await transcribeAudioSaarasApi({ audioBlob: blob, languageCode: lang, signal: abort.signal });
+      if (abort.signal.aborted) return { ok: false, error: 'STT_TIMEOUT' };
+      if (outcome.ok && !outcome.transcript?.trim()) return { ok: false, error: 'STT_EMPTY_TRANSCRIPT' };
+      return outcome;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function microphoneError(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^MIC_[A-Z_]+$/.test(code) ? code : 'MIC_UNAVAILABLE';
 }
 
 export const speechController = new SpeechController();
