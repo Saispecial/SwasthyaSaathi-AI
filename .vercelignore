@@ -1,0 +1,14 @@
+android
+releases
+dist
+src
+scripts
+test-fixtures
+test-results
+node_modules
+backend/node_modules
+backend/.next
+backend/certs
+backend/.vercel
+**/.env*
+**/*.tsbuildinfo
