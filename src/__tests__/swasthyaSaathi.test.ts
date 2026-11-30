@@ -24,6 +24,10 @@ import {
 } from '../storage/db';
 
 describe('Requirement 1: 11 Indian languages & unified spoken/typed routing', () => {
+  it('recognizes number-repeat commands from code-mixed Hindi and Telugu transcripts', () => {
+    expect(classifyUtteranceCommand('मेरा number दोहराएँ।', 'scan')).toEqual({ type: 'just_my_number' });
+    expect(classifyUtteranceCommand('నా number మళ్లీ చెప్పండి.', 'scan')).toEqual({ type: 'just_my_number' });
+  });
   it('supports all 11 required languages in native script and spoken names', () => {
     expect(SUPPORTED_LANGUAGES).toHaveLength(11);
 

@@ -475,7 +475,13 @@ public class SwasthyaOcrPlugin extends Plugin {
         }
 
         Locale loc = Locale.forLanguageTag(localeTag);
-        nativeTts.setLanguage(loc);
+        int languageStatus = nativeTts.setLanguage(loc);
+        if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
+            JSObject ret = new JSObject();
+            ret.put("spoken", false);
+            call.resolve(ret);
+            return;
+        }
         final String utteranceId = UUID.randomUUID().toString();
         final java.util.concurrent.atomic.AtomicBoolean resolved =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -485,11 +491,11 @@ public class SwasthyaOcrPlugin extends Plugin {
         final Runnable safetyTimeout = () -> {
             if (resolved.compareAndSet(false, true)) {
                 JSObject ret = new JSObject();
-                ret.put("spoken", true);
+                ret.put("spoken", false);
                 call.resolve(ret);
             }
         };
-        long maxWaitMs = Math.min(4500L, Math.max(900L, text.length() * 45L));
+        long maxWaitMs = Math.min(90000L, Math.max(10000L, text.length() * 160L));
         mainHandler.postDelayed(safetyTimeout, maxWaitMs);
 
         nativeTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -504,6 +510,11 @@ public class SwasthyaOcrPlugin extends Plugin {
                     ret.put("spoken", true);
                     call.resolve(ret);
                 }
+            }
+
+            @Override
+            public void onStop(String id, boolean interrupted) {
+                onError(id);
             }
 
             @Override

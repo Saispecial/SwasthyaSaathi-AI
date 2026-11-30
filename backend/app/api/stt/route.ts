@@ -25,6 +25,9 @@ export async function POST(req: NextRequest) {
     const languageCode = isSupportedLanguage(langRaw) ? langRaw : undefined;
     const result = await transcribeWithSarvamSaaras({
       audioBlob: audio,
+      fileName: audio.type.includes('mp4') ? 'utterance.m4a'
+        : audio.type.includes('ogg') ? 'utterance.ogg'
+        : audio.type.includes('wav') ? 'utterance.wav' : 'utterance.webm',
       languageCode,
     });
 

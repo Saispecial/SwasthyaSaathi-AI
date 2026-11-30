@@ -16,6 +16,7 @@ class SpeechController {
   private currentAudio: HTMLAudioElement | null = null;
   private playbackAbort: AbortController | null = null;
   private speaking = false;
+  private playbackGeneration = 0;
   private lastSpeechEndedAt = 0;
   private lastSpokenText = '';
   private stateListeners = new Set<(speaking: boolean) => void>();
@@ -57,6 +58,8 @@ class SpeechController {
   }
 
   async interruptPlayback(): Promise<void> {
+    ++this.playbackGeneration;
+    const wasSpeaking = this.speaking;
     if (this.playbackAbort) {
       this.playbackAbort.abort();
       this.playbackAbort = null;
@@ -84,9 +87,7 @@ class SpeechController {
         // ignore
       }
     }
-    if (this.speaking) {
-      this.setSpeaking(false);
-    }
+    if (wasSpeaking && !this.playbackAbort) this.setSpeaking(false);
   }
 
   async speak(
@@ -94,7 +95,10 @@ class SpeechController {
     lang: LanguageCode,
     options?: { preferOffline?: boolean; onStarted?: () => void }
   ): Promise<{ provider: 'sarvam-bulbul' | 'android-tts' | 'web-speech' | 'caption-only' | 'interrupted' }> {
-    await this.interruptPlayback();
+    const stopping = this.interruptPlayback();
+    const generation = this.playbackGeneration;
+    await stopping;
+    if (generation !== this.playbackGeneration) return { provider: 'interrupted' };
     this.lastSpokenText = text;
 
     const abortController = new AbortController();
@@ -118,7 +122,7 @@ class SpeechController {
             bulbul.mimeType || 'audio/wav',
             abortController.signal
           );
-          return { provider: played ? 'sarvam-bulbul' : 'interrupted' };
+          if (played) return { provider: 'sarvam-bulbul' };
         }
       }
 
@@ -132,11 +136,11 @@ class SpeechController {
 
       if (Capacitor.isNativePlatform()) {
         try {
-          await SwasthyaOcr.speakOfflineTts({ text, locale });
+          const native = await SwasthyaOcr.speakOfflineTts({ text, locale });
           if (abortController.signal.aborted) {
             return { provider: 'interrupted' };
           }
-          return { provider: 'android-tts' };
+          if (native.spoken) return { provider: 'android-tts' };
         } catch {
           // continue to web fallback
         }
@@ -238,7 +242,8 @@ class SpeechController {
       });
       this.mediaStream = stream;
       this.recordedChunks = [];
-      const recorder = new MediaRecorder(stream);
+      const preferred = ['audio/webm;codecs=opus', 'audio/webm'].find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream);
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
           this.recordedChunks.push(ev.data);
@@ -248,7 +253,10 @@ class SpeechController {
       recorder.start();
       return { started: true };
     } catch {
-      return { started: false, error: 'MIC_DENIED' };
+      this.mediaStream?.getTracks().forEach((track) => track.stop());
+      this.mediaStream = null;
+      this.mediaRecorder = null;
+      return { started: false, error: 'MIC_UNAVAILABLE' };
     }
   }
 

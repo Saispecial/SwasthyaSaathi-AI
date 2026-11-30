@@ -156,7 +156,9 @@ export async function transcribeAudioSaarasApi(params: {
   return withDisclosure('audio', async () => {
     try {
       const form = new FormData();
-      form.append('audio', params.audioBlob, 'speech.webm');
+      const mime = params.audioBlob.type.toLowerCase();
+      const extension = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : mime.includes('wav') ? 'wav' : 'webm';
+      form.append('audio', params.audioBlob, `speech.${extension}`);
       if (params.languageCode) {
         form.append('languageCode', params.languageCode);
       }

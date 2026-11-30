@@ -14,6 +14,9 @@ const native = vi.hoisted(() => ({
   capture: vi.fn(),
   settings: vi.fn(),
   sample: vi.fn(),
+  startRecording: vi.fn().mockResolvedValue({ started: true }),
+  transcribe: vi.fn(),
+  interrupt: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@capacitor/core', async (importOriginal) => {
@@ -24,7 +27,9 @@ vi.mock('../audio/speechController', () => ({
   speechController: {
     speak: native.speak,
     subscribeSpeakingState: () => () => {},
-    interruptPlayback: async () => {},
+    interruptPlayback: native.interrupt,
+    startRecording: native.startRecording,
+    stopRecordingAndTranscribe: native.transcribe,
     getLastSpokenText: () => '',
   },
 }));
@@ -36,6 +41,7 @@ vi.mock('../plugins/swasthyaOcr', () => ({
   SwasthyaOcr: {
     checkPermissionsStatus: async () => ({ camera: 'prompt', microphone: 'prompt' }),
     requestCameraAccess: native.permission,
+    requestMicrophoneAccess: async () => ({ microphone: 'granted' }),
     startCameraPreview: native.preview,
     updateCameraBounds: async () => {},
     stopCameraPreview: async () => {},
@@ -73,6 +79,17 @@ afterEach(async () => {
   host?.remove();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('interrupts speech before opening the microphone and routes the resulting transcript as a command', async () => {
+  await mount();
+  native.transcribe.mockResolvedValueOnce({ ok: true, transcript: 'My BP is 120 over 80' });
+  native.interrupt.mockClear();
+  await click('#btn-dock-mic');
+  expect(native.interrupt.mock.invocationCallOrder[0]).toBeLessThan(native.startRecording.mock.invocationCallOrder[0]);
+  await click('#btn-dock-mic');
+  expect(native.transcribe).toHaveBeenCalledWith('en-IN');
+  expect(host.querySelector('#draft-value-summary')?.textContent).toBe('120/80');
 });
 
 async function mount() {

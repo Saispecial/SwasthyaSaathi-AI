@@ -71,6 +71,7 @@ import {
 } from './storage/db';
 
 import { handwritingCopy, journeyCopy } from './i18n/journeyCopy';
+import { speechRetry } from './i18n/speechRetry';
 import { galleryCopy } from './i18n/galleryCopy';
 import { findQuestionRow, prepareGalleryPhoto, readGalleryDocument } from './ocr/galleryDocument';
 
@@ -90,6 +91,8 @@ export function App() {
 
   const [caption, setCaption] = useState<string>(STRINGS['en-IN'].chooseLanguageHint);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const micOperation = useRef(false);
+  const [micBusy, setMicBusy] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [holdRecordingActive, setHoldRecordingActive] = useState(false);
   const [disclosureKind, setDisclosureKind] = useState<OutboundDisclosureKind>(null);
@@ -985,6 +988,8 @@ export function App() {
             await processMeasurementInput(cmd.utterance);
           } else if (screen === 'scan' && documentRows?.length) {
             await handleExplainTerm(namedRow ?? selectedRow);
+          } else {
+            await speakAndCaption(speechRetry[language]);
           }
           return;
       }
@@ -1015,40 +1020,60 @@ export function App() {
 
   // Microphone toggle / press-and-hold handlers
   const handleToggleMic = useCallback(async () => {
-    if (isRecording) {
-      setIsRecording(false);
-      const stt = await speechController.stopRecordingAndTranscribe(
-        screen === 'onboarding' ? undefined : language
-      );
-      if (stt.ok && stt.transcript) {
-        await handleUnifiedUserUtterance(stt.transcript);
-      } else if (screen === 'measure') {
-        await processMeasurementInput('');
-      }
-      return;
-    }
-
-    if (Capacitor.isNativePlatform()) {
-      const perm = await SwasthyaOcr.requestMicrophoneAccess();
-      setMicPermission(perm.microphone);
-      if (perm.microphone === 'denied') {
-        setCaption(s.micDeniedInfo);
+    if (micOperation.current) return;
+    micOperation.current = true;
+    setMicBusy(true);
+    const generation = scanGeneration.current;
+    try {
+      if (isRecording) {
+        setIsRecording(false);
+        const stt = await speechController.stopRecordingAndTranscribe(
+          screen === 'onboarding' ? undefined : language
+        );
+        if (generation !== scanGeneration.current) return;
+        if (stt.ok && stt.transcript?.trim()) {
+          // Release the mic button before the assistant starts a potentially long spoken reply.
+          void handleUnifiedUserUtterance(stt.transcript).catch(() => setCaption(speechRetry[language]));
+        } else if (screen === 'measure') {
+          void processMeasurementInput('').catch(() => setCaption(speechRetry[language]));
+        } else {
+          void speakAndCaption(speechRetry[language]);
+        }
         return;
       }
-    }
 
-    cancelExplanation();
-    const res = await speechController.startRecording();
-    if (res.started) {
-      setIsRecording(true);
-    } else {
-      setMicPermission('denied');
-      setCaption(s.micDeniedInfo);
+      cancelExplanation();
+      await speechController.interruptPlayback();
+      if (Capacitor.isNativePlatform()) {
+        const perm = await SwasthyaOcr.requestMicrophoneAccess();
+        setMicPermission(perm.microphone);
+        if (perm.microphone !== 'granted') {
+          setCaption(s.micDeniedInfo);
+          return;
+        }
+      }
+      const result = await speechController.startRecording();
+      if (result.started) {
+        setIsRecording(true);
+      } else {
+        setCaption(speechRetry[language]);
+      }
+    } catch {
+      setCaption(speechRetry[language]);
+    } finally {
+      micOperation.current = false;
+      setMicBusy(false);
     }
-  }, [cancelExplanation, handleUnifiedUserUtterance, isRecording, language, processMeasurementInput, s.micDeniedInfo, screen]);
+  }, [cancelExplanation, handleUnifiedUserUtterance, isRecording, language, processMeasurementInput, s.micDeniedInfo, screen, speakAndCaption]);
+
+  useEffect(() => {
+    if (!isRecording || holdRecordingActive) return;
+    const finish = window.setTimeout(() => void handleToggleMic(), 12000);
+    return () => window.clearTimeout(finish);
+  }, [handleToggleMic, holdRecordingActive, isRecording]);
 
   const handlePressHoldStart = useCallback(async () => {
-    if (holdRecordingActive || isRecording) return;
+    if (holdRecordingActive || isRecording || micOperation.current) return;
     const res = await speechController.startRecording();
     if (res.started) {
       setHoldRecordingActive(true);
@@ -1246,7 +1271,7 @@ export function App() {
       {/* Spoken + Captioned Assistant Card */}
       <section className="caption-card" aria-live="polite">
         <p id="assistant-caption" className="caption-text">
-          {isRecording ? ui.listening : cameraPhase === 'scanning' && screen === 'scan' ? ui.scanning : caption}
+          {isRecording ? ui.listening : micBusy ? s.sendingAudioBadge : cameraPhase === 'scanning' && screen === 'scan' ? ui.scanning : caption}
         </p>
       </section>
 
@@ -1259,6 +1284,7 @@ export function App() {
               <button
                 type="button"
                 id="btn-onboarding-mic"
+                disabled={micBusy}
                 className={`mic-fab ${isRecording ? 'recording' : ''}`}
                 style={{ width: 76, height: 76 }}
                 aria-label="Speak language choice"
@@ -1949,6 +1975,7 @@ export function App() {
           <button
             type="button"
             id="btn-dock-mic"
+            disabled={micBusy}
             className={`mic-fab ${isRecording ? 'recording' : ''}`}
             aria-label={isRecording ? 'Stop recording' : 'Speak'}
             onClick={() => void handleToggleMic()}
