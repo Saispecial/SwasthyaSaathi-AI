@@ -2,7 +2,7 @@
 
 ## 1. Install the APK on Any Android Phone (No ADB Needed)
 
-1. [Download the gallery preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-voice-preview/SwasthyaSaathi-AI-voice-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
+1. [Download the gallery preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-voice-intents-preview/SwasthyaSaathi-AI-voice-intents-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
 2. Tap the `.apk` file on your phone and allow **Install unknown apps** if prompted.
 3. Open **SwasthyaSaathi AI**.
 
@@ -23,7 +23,7 @@
 
 ### Use the microphone while the app is speaking
 
-Tap the microphone to interrupt the current reply. Wait for the listening indicator, speak your command, then tap the microphone again to submit it. A recording also submits after about 12 seconds. If speech cannot be recognized, retry or type in the same box.
+Tap the microphone to interrupt the current reply. Wait for the listening indicator, speak your command, then tap the microphone again to submit it. A recording also submits after about 12 seconds. The transcript appears in the text box. Say a visible action such as **Scan Prescription**, **Scan**, or **Repeat** in the selected language to trigger that action. If speech cannot be recognized, retry or type in the same box. The voice label shows whether the last reply played through Sarvam Bulbul, Android’s built-in voice, or the WebView voice.
 
 ## 3. Scan a report or prescription
 

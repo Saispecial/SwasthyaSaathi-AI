@@ -27,6 +27,7 @@ vi.mock('../audio/speechController', () => ({
   speechController: {
     speak: native.speak,
     subscribeSpeakingState: () => () => {},
+    subscribeVoiceSource: () => () => {},
     interruptPlayback: native.interrupt,
     startRecording: native.startRecording,
     stopRecordingAndTranscribe: native.transcribe,
@@ -90,6 +91,20 @@ it('interrupts speech before opening the microphone and routes the resulting tra
   await click('#btn-dock-mic');
   expect(native.transcribe).toHaveBeenCalledWith('en-IN');
   expect(host.querySelector('#draft-value-summary')?.textContent).toBe('120/80');
+  expect(host.querySelector<HTMLInputElement>('#input-unified-utterance')?.value).toBe('My BP is 120 over 80');
+});
+
+it('keeps the spoken transcript and selects a visible action in the current language', async () => {
+  await mount();
+  await typeReading('Telugu');
+  const label = host.querySelector('#btn-home-scan-prescription')!.textContent!.trim();
+  native.transcribe.mockResolvedValueOnce({ ok: true, transcript: label });
+  await click('#btn-dock-mic');
+  await click('#btn-dock-mic');
+  await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+  expect(native.transcribe).toHaveBeenCalledWith('te-IN');
+  expect(host.querySelector('.journey-title')?.textContent).toBe('ప్రిస్క్రిప్షన్');
+  expect(host.querySelector<HTMLInputElement>('#input-unified-utterance')?.value).toBe(label);
 });
 
 async function mount() {

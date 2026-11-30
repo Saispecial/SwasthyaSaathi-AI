@@ -45,3 +45,4 @@ html.native-camera-live .camera-viewport.live-preview { background: transparent;
 .gallery-rows { display: grid; gap: 8px; }
 .gallery-row { display: grid; gap: 3px; text-align: start; }
 .gallery-row[aria-pressed="true"] { border-color: var(--brand-teal); background: #e0f1e4; }
+.voice-source { color: #065b52; font-size: .78rem; font-weight: 700; margin-bottom: 5px; }

@@ -3,6 +3,8 @@ import { SUPPORTED_LANGUAGES, type LanguageCode } from '../i18n/languages';
 import { SwasthyaOcr } from '../plugins/swasthyaOcr';
 import { synthesizeSpeechBulbulApi, transcribeAudioSaarasApi } from '../services/apiClient';
 
+export type VoiceSource = 'sarvam-bulbul' | 'android-tts' | 'web-speech' | 'caption-only';
+
 /**
  * Half-duplex speech controller:
  * 1. Plays speech via Sarvam Bulbul (`bulbul:v3`) over HTTPS, falling back cleanly to
@@ -20,6 +22,16 @@ class SpeechController {
   private lastSpeechEndedAt = 0;
   private lastSpokenText = '';
   private stateListeners = new Set<(speaking: boolean) => void>();
+  private sourceListeners = new Set<(source: VoiceSource) => void>();
+
+  subscribeVoiceSource(listener: (source: VoiceSource) => void): () => void {
+    this.sourceListeners.add(listener);
+    return () => { this.sourceListeners.delete(listener); };
+  }
+
+  private reportSource(source: VoiceSource) {
+    for (const listener of this.sourceListeners) listener(source);
+  }
 
   private mediaRecorder: MediaRecorder | null = null;
   private mediaStream: MediaStream | null = null;
@@ -140,7 +152,10 @@ class SpeechController {
           if (abortController.signal.aborted) {
             return { provider: 'interrupted' };
           }
-          if (native.spoken) return { provider: 'android-tts' };
+          if (native.spoken) {
+            this.reportSource('android-tts');
+            return { provider: 'android-tts' };
+          }
         } catch {
           // continue to web fallback
         }
@@ -150,6 +165,7 @@ class SpeechController {
         const ok = await new Promise<boolean>((resolve) => {
           const utter = new SpeechSynthesisUtterance(text);
           utter.lang = locale;
+          utter.onstart = () => this.reportSource('web-speech');
           utter.onend = () => resolve(true);
           utter.onerror = () => resolve(false);
           abortController.signal.addEventListener(
@@ -162,9 +178,12 @@ class SpeechController {
           );
           window.speechSynthesis.speak(utter);
         });
+        if (abortController.signal.aborted) return { provider: 'interrupted' };
+        if (!ok) this.reportSource('caption-only');
         return { provider: ok ? 'web-speech' : 'caption-only' };
       }
 
+      this.reportSource('caption-only');
       return { provider: 'caption-only' };
     } finally {
       if (this.playbackAbort === abortController) {
@@ -186,6 +205,9 @@ class SpeechController {
       }
       const audio = new Audio(`data:${mimeType};base64,${base64}`);
       this.currentAudio = audio;
+      audio.onplaying = () => {
+        if (!signal.aborted && this.currentAudio === audio) this.reportSource('sarvam-bulbul');
+      };
 
       const onAbort = () => {
         audio.pause();

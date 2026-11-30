@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import './App.css';
 import './journey.css';
-import { speechController } from './audio/speechController';
+import { speechController, type VoiceSource } from './audio/speechController';
 import {
   renderSampleFixtureToPngDataUrl,
   SAMPLE_FIXTURES,
@@ -36,6 +36,7 @@ import {
   type LanguageCode,
 } from './i18n/languages';
 import { classifyUtteranceCommand } from './intents/commandRouter';
+import { matchVisibleAction } from './intents/visibleActions';
 import {
   applyUtteranceToDraft,
   buildDraftPrompt,
@@ -100,6 +101,7 @@ export function App() {
   const [cameraPermission, setCameraPermission] = useState<'granted' | 'denied' | 'prompt'>('prompt');
   const [micPermission, setMicPermission] = useState<'granted' | 'denied' | 'prompt'>('prompt');
   const [typedInput, setTypedInput] = useState('');
+  const [voiceSource, setVoiceSource] = useState<VoiceSource | null>(null);
 
   // Journey 1: Scan & Selected Row state
   const [documentKind, setDocumentKind] = useState<DocumentKind>('lab');
@@ -171,9 +173,11 @@ export function App() {
   // Subscribe to playback and active outbound network disclosure
   useEffect(() => {
     const unsubSpeak = speechController.subscribeSpeakingState(setIsSpeaking);
+    const unsubVoice = speechController.subscribeVoiceSource(setVoiceSource);
     const unsubDisc = subscribeOutboundDisclosure(setDisclosureKind);
     return () => {
       unsubSpeak();
+      unsubVoice();
       unsubDisc();
     };
   }, []);
@@ -824,7 +828,6 @@ export function App() {
     setPendingBelowRow(null);
     setTranslatedLine('');
     setTermExplanation('');
-    setTypedInput('');
   }, [cancelExplanation]);
 
   // Journey 2: Record, correct, and confirm measurement
@@ -909,7 +912,34 @@ export function App() {
   // Unified handler for BOTH spoken transcripts and typed requests!
   const handleUnifiedUserUtterance = useCallback(
     async (rawText: string) => {
-      const cmd = classifyUtteranceCommand(rawText, screen);
+      const selectedAction = matchVisibleAction(rawText, [
+        ...(screen === 'home' ? [
+          { label: ui.scanLab, command: { type: 'go_scan', kind: 'lab' } },
+          { label: ui.scanRx, command: { type: 'go_scan', kind: 'prescription' } },
+          { label: ui.record, command: { type: 'go_measure' } },
+          { label: s.history, command: { type: 'go_history' } },
+        ] as const : []),
+        ...(screen === 'scan' ? [
+          ...(cameraLive && cameraPhase !== 'scanning' ? [{ label: ui.scan, command: { type: 'capture_line' } } as const] : []),
+          ...(selectedRow && !ambiguousPair ? [
+            { label: s.justMyNumber, command: { type: 'just_my_number' } },
+            { label: s.lineBelow, command: { type: 'line_below' } },
+            { label: explainFailed ? ui.retry : s.whatDoesItMeasure, command: { type: 'explain_term' } },
+            { label: s.repeatReading, command: { type: 'repeat_row' } },
+            { label: ui.pause, command: { type: 'stop_playback' } },
+          ] as const : []),
+          ...(frozenCapture ? [{ label: s.rescan, command: { type: 'rescan' } } as const] : []),
+          ...(ambiguousPair ? [
+            { label: s.upper, command: { type: 'choose_upper' } },
+            { label: s.lower, command: { type: 'choose_lower' } },
+          ] as const : []),
+        ] : []),
+        ...(screen === 'measure' && !draft?.readyToConfirm
+          ? (['bp', 'pulse', 'temperature', 'glucose'] as const).map((type) => ({
+            label: s.measurementNames[type], command: { type: 'delegate_to_measurement', utterance: type } as const,
+          })) : []),
+      ]);
+      const cmd = selectedAction ?? classifyUtteranceCommand(rawText, screen);
       const namedRow = screen === 'scan' && documentRows ? findQuestionRow(rawText, documentRows) : undefined;
       const galleryReading = namedRow ?? selectedRow;
       if (screen === 'scan' && documentRows && galleryReading &&
@@ -996,11 +1026,16 @@ export function App() {
     },
     [
       ambiguousPair,
+      cameraLive,
+      cameraPhase,
       cancelExplanation,
+      draft?.readyToConfirm,
       enterHistoryScreen,
       enterMeasurementJourney,
       enterScanJourney,
       documentRows,
+      explainFailed,
+      frozenCapture,
       handleCaptureLiveFrame,
       handleConfirmDisambiguatedRow,
       handleExplainTerm,
@@ -1010,11 +1045,13 @@ export function App() {
       language,
       pendingBelowRow,
       processMeasurementInput,
+      s,
       screen,
       selectedRow,
       speakAndCaption,
       translateVerifyAndSpeakRow,
       translatedLine,
+      ui,
     ]
   );
 
@@ -1032,6 +1069,7 @@ export function App() {
         );
         if (generation !== scanGeneration.current) return;
         if (stt.ok && stt.transcript?.trim()) {
+          setTypedInput(stt.transcript.trim());
           // Release the mic button before the assistant starts a potentially long spoken reply.
           void handleUnifiedUserUtterance(stt.transcript).catch(() => setCaption(speechRetry[language]));
         } else if (screen === 'measure') {
@@ -1086,7 +1124,8 @@ export function App() {
     setHoldRecordingActive(false);
     setIsRecording(false);
     const stt = await speechController.stopRecordingAndTranscribe(language);
-    if (stt.ok && stt.transcript) {
+    if (stt.ok && stt.transcript?.trim()) {
+      setTypedInput(stt.transcript.trim());
       await handleUnifiedUserUtterance(stt.transcript);
     } else if (screen === 'measure') {
       await processMeasurementInput('');
@@ -1966,6 +2005,10 @@ export function App() {
 
       {/* Bottom Dock: Microphone + Unified Typed Input (routes typed & spoken through exact same flow!) */}
       <footer className="input-dock">
+        {voiceSource && <div className="voice-source" aria-live="polite">
+          {{ 'sarvam-bulbul': 'Sarvam Bulbul · Cloud voice', 'android-tts': 'Android · Built-in voice',
+            'web-speech': 'WebView · Device voice', 'caption-only': 'Text only · Voice unavailable' }[voiceSource]}
+        </div>}
         {micPermission === 'denied' && (
           <div style={{ fontSize: '0.82rem', color: '#92400e', fontWeight: 700 }}>
             {s.micDeniedInfo}
