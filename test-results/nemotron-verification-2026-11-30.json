@@ -1,0 +1,28 @@
+{
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "parametersTotalB": 120,
+  "llamaFreeEndpoints": 0,
+  "forcedGeminiOutage": true,
+  "deployment": "https://swasthyasaathi-p5gjj4m1j-sais-projects-d8ec182d.vercel.app",
+  "results": [
+    {
+      "language": "en-IN",
+      "httpStatus": 200,
+      "provider": "openrouter",
+      "triedFallback": true
+    },
+    {
+      "language": "hi-IN",
+      "httpStatus": 200,
+      "provider": "openrouter",
+      "triedFallback": true
+    },
+    {
+      "language": "te-IN",
+      "httpStatus": 200,
+      "provider": "openrouter",
+      "triedFallback": true
+    }
+  ],
+  "scope": "API smoke checks only; full phone journeys and language-quality validation remain pending"
+}

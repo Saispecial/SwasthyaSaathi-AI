@@ -23,7 +23,7 @@ test('real provider code: Gemini failures make exactly one OpenRouter request', 
       assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
       assert.equal(init.headers.Authorization, 'Bearer test-openrouter');
       const body = JSON.parse(init.body);
-      assert.equal(body.model, 'google/gemma-4-31b-it:free');
+      assert.equal(body.model, 'nvidia/nemotron-3.5-super-vl:free');
       assert.deepEqual(body.provider.max_price, { prompt: 0, completion: 0, request: 0 });
       assert.equal(body.messages.length, 2);
       return Response.json({ choices: [{ message: { content: explanation } }] });

@@ -59,7 +59,7 @@ export async function explainMedicalTermWithFailover(
   const geminiTimeoutMs = Number(process.env.GEMINI_TIMEOUT_MS || 6000);
   const openRouterTimeoutMs = Number(process.env.OPENROUTER_TIMEOUT_MS || 8000);
   const geminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
-  const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || 'google/gemma-4-31b-it:free';
+  const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || 'nvidia/nemotron-3.5-super-vl:free';
 
   const forceOutage =
     process.env.SIMULATE_GEMINI_OUTAGE === 'true'
