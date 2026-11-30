@@ -1,0 +1,45 @@
+{
+  "health": {
+    "status": 200,
+    "noStore": true,
+    "cors": "https://localhost",
+    "error": null,
+    "provider": null,
+    "providers": {
+      "sarvamConfigured": true,
+      "geminiConfigured": true,
+      "openRouterConfigured": false,
+      "simulateGeminiOutage": false
+    }
+  },
+  "translate": {
+    "status": 200,
+    "noStore": true,
+    "cors": "https://localhost",
+    "error": null,
+    "provider": "sarvam-translate",
+    "numericVerified": true
+  },
+  "explain": {
+    "status": 200,
+    "noStore": true,
+    "cors": "https://localhost",
+    "error": null,
+    "provider": "gemini",
+    "hasExplanation": true
+  },
+  "tts": {
+    "status": 200,
+    "noStore": true,
+    "cors": "https://localhost",
+    "error": null,
+    "provider": "sarvam-bulbul",
+    "hasAudio": true
+  },
+  "sttWebmOpus": {
+    "status": 200,
+    "provider": "sarvam-saaras",
+    "hasTranscript": true,
+    "recognizes78": true
+  }
+}

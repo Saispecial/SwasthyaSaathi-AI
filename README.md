@@ -4,7 +4,7 @@ Multilingual Android mobile companion (React + TypeScript + Capacitor + custom n
 
 ## Deliverables
 
-- **Installable Android APK:** [releases/SwasthyaSaathi-AI-v1.0.0.apk](releases/SwasthyaSaathi-AI-v1.0.0.apk) (`48.59 MB`, statically bundles `libmlkit_google_ocr_pipeline.so` for 100% offline first-launch OCR with zero Google Cloud Billing)
+- **Installable Android APK:** [GitHub Releases](https://github.com/Saispecial/SwasthyaSaathi-AI/releases) (debug prototype, bundled on-device Latin OCR)
 - **Patient & Tester User Guide:** [USER_GUIDE.md](USER_GUIDE.md)
 - **Printable Verification Fixtures:** [test-fixtures/printable-test-sheets.html](test-fixtures/printable-test-sheets.html), [two-row-lab-report.svg](test-fixtures/two-row-lab-report.svg), [fictional-prescription.svg](test-fixtures/fictional-prescription.svg), [obscured-decimal-lab-report.svg](test-fixtures/obscured-decimal-lab-report.svg)
 - **Native Android Plugin:** [SwasthyaOcrPlugin.java](android/app/src/main/java/in/swasthyasaathi/ai/SwasthyaOcrPlugin.java)
@@ -65,6 +65,12 @@ cd android
 ---
 
 ## Verification status
+
+On 30 November 2026, frontend tests passed 11/11 and backend tests passed 4/4. Both production builds passed. Frontend and backend npm audits reported zero vulnerabilities. The fallback tests execute the actual provider implementation with mocked network responses.
+
+Production backend: https://swasthyasaathi-api.vercel.app — Root Directory `backend`, Node.js 22, GitHub `main` connected for deployment. API keys are sensitive production environment variables; OpenRouter remains unconfigured pending its key.
+
+Live HTTPS checks passed for health, Hindi translation preserving `10.8`, Gemini explanation, Bulbul v3 speech with speaker `ritu`, and Saaras v3 transcription of synthetic speech encoded as WebM/Opus. Audio was generated and converted in memory. These checks do not verify microphone recording on a phone. See [cloud smoke results](test-results/cloud-smoke-2026-11-30.json).
 
 The original Android emulator run was partial. The saved report confirms first-launch offline scan and camera capture only. Just-my-number, next-line selection and a Marathi language switch were exercised before camera-preview timing stopped row disambiguation. The emulator outage, force-stop/reopen persistence check and 11-language loop did not complete. No physical-phone language journey is recorded as passed.
 
