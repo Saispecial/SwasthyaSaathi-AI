@@ -1,0 +1,33 @@
+{
+  "production": "https://swasthyasaathi-api.vercel.app",
+  "providers": {
+    "sarvamConfigured": true,
+    "geminiConfigured": true,
+    "openRouterConfigured": true,
+    "simulateGeminiOutage": false
+  },
+  "geminiEnglish": {
+    "status": 200,
+    "provider": "gemini",
+    "completeResponseObserved": true,
+    "triedFallback": false
+  },
+  "geminiHindi": {
+    "status": 200,
+    "provider": "gemini",
+    "triedFallback": false,
+    "hasDevanagari": true,
+    "characters": 203
+  },
+  "openRouterForcedOutage": {
+    "applicationStatus": 503,
+    "providerHttpStatus": 429,
+    "triedFallback": true,
+    "successfulInferenceVerified": false
+  },
+  "providerUnitTests": {
+    "passed": 4,
+    "total": 4
+  },
+  "typescript": "passed"
+}
