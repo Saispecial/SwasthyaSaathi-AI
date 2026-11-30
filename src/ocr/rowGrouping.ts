@@ -1,0 +1,540 @@
+import type { NativeOcrCaptureResult, NativeOcrElement } from '../plugins/swasthyaOcr';
+import {
+  mapOcrBoxThroughCameraTransform,
+  type CameraTransformParams,
+  type NormalizedRect,
+} from './coordinateMapper';
+
+export interface ReconstructedRow {
+  id: string;
+  index: number;
+  rect: NormalizedRect;
+  rawText: string;
+  columns: string[];
+  kind: 'lab' | 'prescription' | 'header' | 'generic';
+  label: string;
+  value?: string;
+  unit?: string;
+  range?: string;
+  medicalTerm?: string;
+  minConfidence: number;
+  hasBrokenDecimal: boolean;
+  hasMissingLabel: boolean;
+  hasMissingResultWithUnitOrRange: boolean;
+}
+
+export type ScanResolution =
+  | {
+      status: 'matched_single';
+      row: ReconstructedRow;
+      allRows: ReconstructedRow[];
+    }
+  | {
+      status: 'ambiguous_two_rows';
+      upperRow: ReconstructedRow;
+      lowerRow: ReconstructedRow;
+      allRows: ReconstructedRow[];
+    }
+  | {
+      status: 'unclear_glare_or_decimal';
+      reason: 'glare_decimal' | 'missing_value';
+      affectedLabel: string;
+      suspectRow?: ReconstructedRow;
+      allRows: ReconstructedRow[];
+    }
+  | {
+      status: 'unmatched_value';
+      orphanValue: string;
+      suspectRow: ReconstructedRow;
+      allRows: ReconstructedRow[];
+    }
+  | {
+      status: 'unreadable_handwriting';
+      allRows: ReconstructedRow[];
+    }
+  | {
+      status: 'no_clear_line';
+      allRows: ReconstructedRow[];
+    };
+
+const HEADER_LINE_REGEX =
+  /^(test\s*name|investigation|parameter|result|observed\s*value|units?|reference\s*range|biological\s*ref|patient\s*name|age\s*\/\s*sex|dr\.|clinic|hospital|pathology|prescription|date\b)/i;
+
+const KNOWN_UNITS_REGEX =
+  /^(g\/dL|mg\/dL|mmol\/L|mEq\/L|IU\/L|U\/L|ng\/mL|pg\/mL|mcg\/dL|µIU\/mL|uIU\/mL|%|mmHg|bpm|cells\/µL|million\/µL|x10\^3\/µL|mg|mcg|mL|g)$/i;
+
+const RANGE_TOKEN_REGEX =
+  /^(\d+(?:\.\d+)?\s*(?:-|–|to)\s*\d+(?:\.\d+)?|[<>]=?\s*\d+(?:\.\d+)?)$/i;
+
+const PRESCRIPTION_CUE_REGEX =
+  /\b(tab\.?|tablet|cap\.?|capsule|syp\.?|syrup|inj\.?|drops?|ointment|mg|mcg|ml|twice\s+daily|once\s+daily|thrice\s+daily|after\s+food|before\s+food|1-0-1|1-0-0|0-0-1|1-1-1|bd|od|tds)\b/i;
+
+const BROKEN_DECIMAL_REGEX = /(?:^\d+\.$|^\.\d+$|\d+\.\?|\?\.\d+|\d+[?*_]\d+)/;
+
+interface MappedFragment {
+  text: string;
+  confidence: number;
+  rect: NormalizedRect;
+  deskewedCenterY: number;
+}
+
+/**
+ * Reconstructs horizontal document rows by grouping column entries sharing vertical position,
+ * preserving left-to-right column order (test name, result, unit, printed range).
+ */
+export function reconstructRowsFromCapture(capture: NativeOcrCaptureResult): ReconstructedRow[] {
+  const transformParams: CameraTransformParams = {
+    rawWidth: capture.imageWidth,
+    rawHeight: capture.imageHeight,
+    rotationDegrees: capture.rotationDegrees,
+    viewportWidth: capture.viewportWidth || capture.imageWidth,
+    viewportHeight: capture.viewportHeight || capture.imageHeight,
+    coordsAlreadyRotated: true,
+  };
+
+  // Estimate gentle page skew angle (in radians) from line angles reported by ML Kit
+  const angles = capture.lines
+    .map((l) => l.angle || 0)
+    .filter((a) => Number.isFinite(a) && Math.abs(a) <= 15);
+  const medianAngleDeg = angles.length > 0 ? median(angles) : 0;
+  const skewSlope = Math.tan((medianAngleDeg * Math.PI) / 180);
+
+  const fragments: MappedFragment[] = [];
+
+  for (const line of capture.lines) {
+    const rect = mapOcrBoxThroughCameraTransform(line.box, transformParams);
+    if (!line.text.trim() || rect.height <= 0) continue;
+    const centerX = (rect.left + rect.right) / 2;
+    const deskewedCenterY = rect.centerY - (centerX - 0.5) * skewSlope;
+    const elemConfidences = (line.elements || []).map((e: NativeOcrElement) => e.confidence);
+    const minElemConf =
+      elemConfidences.length > 0
+        ? Math.min(line.confidence ?? 0.9, ...elemConfidences)
+        : (line.confidence ?? 0.9);
+
+    fragments.push({
+      text: line.text.trim(),
+      confidence: minElemConf,
+      rect,
+      deskewedCenterY,
+    });
+  }
+
+  if (fragments.length === 0) return [];
+
+  fragments.sort((a, b) => a.deskewedCenterY - b.deskewedCenterY);
+
+  const medianHeight = median(fragments.map((f) => f.rect.height)) || 0.03;
+  // Vertical tolerance groups separate horizontal columns on the same printed line
+  const rowMergeThreshold = Math.max(0.012, medianHeight * 0.58);
+
+  const clusters: MappedFragment[][] = [];
+  for (const frag of fragments) {
+    const lastCluster = clusters[clusters.length - 1];
+    if (!lastCluster) {
+      clusters.push([frag]);
+      continue;
+    }
+    const clusterMeanY =
+      lastCluster.reduce((acc, item) => acc + item.deskewedCenterY, 0) / lastCluster.length;
+    if (Math.abs(frag.deskewedCenterY - clusterMeanY) <= rowMergeThreshold) {
+      lastCluster.push(frag);
+    } else {
+      clusters.push([frag]);
+    }
+  }
+
+  return clusters.map((cluster, idx) => {
+    // Sort column fragments strictly left-to-right
+    cluster.sort((a, b) => a.rect.left - b.rect.left);
+
+    const left = Math.min(...cluster.map((c) => c.rect.left));
+    const right = Math.max(...cluster.map((c) => c.rect.right));
+    const top = Math.min(...cluster.map((c) => c.rect.top));
+    const bottom = Math.max(...cluster.map((c) => c.rect.bottom));
+
+    const columns = splitIntoFineColumns(cluster);
+    const rawText = columns.join('  ');
+    const minConfidence = Math.min(...cluster.map((c) => c.confidence));
+
+    const parsed = parseRowSemantics(columns, rawText);
+
+    return {
+      id: `row-${idx}`,
+      index: idx,
+      rect: {
+        left,
+        top,
+        right,
+        bottom,
+        width: right - left,
+        height: bottom - top,
+        centerY: (top + bottom) / 2,
+      },
+      rawText,
+      columns,
+      kind: parsed.kind,
+      label: parsed.label,
+      value: parsed.value,
+      unit: parsed.unit,
+      range: parsed.range,
+      medicalTerm: parsed.medicalTerm,
+      minConfidence,
+      hasBrokenDecimal: parsed.hasBrokenDecimal,
+      hasMissingLabel: parsed.hasMissingLabel,
+      hasMissingResultWithUnitOrRange: parsed.hasMissingResultWithUnitOrRange,
+    };
+  });
+}
+
+function splitIntoFineColumns(cluster: MappedFragment[]): string[] {
+  if (cluster.length > 1) {
+    return cluster.map((c) => c.text.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  }
+  // Even when ML Kit merged columns into a single line with wide spaces or pipes, split cleanly
+  const single = cluster[0].text.replace(/\|/g, '   ').trim();
+  const multiSpaceParts = single
+    .split(/\s{2,}/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return multiSpaceParts.length > 1 ? multiSpaceParts : [single];
+}
+
+function parseRowSemantics(
+  columns: string[],
+  rawText: string
+): {
+  kind: 'lab' | 'prescription' | 'header' | 'generic';
+  label: string;
+  value?: string;
+  unit?: string;
+  range?: string;
+  medicalTerm?: string;
+  hasBrokenDecimal: boolean;
+  hasMissingLabel: boolean;
+  hasMissingResultWithUnitOrRange: boolean;
+} {
+  const joined = rawText.replace(/\s+/g, ' ').trim();
+
+  // Check broken decimals anywhere in tokens (e.g. "10." or ".8" or "10.?")
+  const words = joined.split(/\s+/);
+  const hasBrokenDecimal = words.some((w) => BROKEN_DECIMAL_REGEX.test(w));
+
+  if (
+    HEADER_LINE_REGEX.test(joined) &&
+    !/\d/.test(joined) &&
+    !PRESCRIPTION_CUE_REGEX.test(joined)
+  ) {
+    return {
+      kind: 'header',
+      label: joined,
+      hasBrokenDecimal: false,
+      hasMissingLabel: false,
+      hasMissingResultWithUnitOrRange: false,
+    };
+  }
+
+  if (PRESCRIPTION_CUE_REGEX.test(joined) && !RANGE_TOKEN_REGEX.test(columns[columns.length - 1] || '')) {
+    const medMatch = joined.match(
+      /^(?:Tab\.?|Tablet|Cap\.?|Capsule|Syp\.?|Syrup|Inj\.?)?\s*([A-Za-z][A-Za-z0-9-]{2,})/i
+    );
+    return {
+      kind: 'prescription',
+      label: joined,
+      medicalTerm: medMatch ? medMatch[1] : joined.split(/\s+/)[0],
+      hasBrokenDecimal,
+      hasMissingLabel: false,
+      hasMissingResultWithUnitOrRange: false,
+    };
+  }
+
+  // Attempt structured Lab Report extraction: [Test Name] [Result] [Unit] [Reference Range]
+  // Works both on multi-column arrays and single-string lines like "Hemoglobin 10.8 g/dL 12.0 - 15.5"
+  const fullLabRegex =
+    /^([A-Za-z][A-Za-z0-9\s(),/-]*?)\s+(\d+(?:\.\d+)?|\d+\.|\.\d+)\s*([A-Za-z%/µ^0-9]+)?(?:\s+(\d+(?:\.\d+)?\s*(?:-|–|to)\s*\d+(?:\.\d+)?|[<>]=?\s*\d+(?:\.\d+)?))?$/i;
+
+  const normalizedForLab = columns.join(' ');
+  const m = normalizedForLab.match(fullLabRegex);
+  if (m) {
+    const candidateLabel = m[1].trim();
+    const candidateValue = m[2].trim();
+    const candidateUnit = (m[3] || '').trim();
+    const candidateRange = (m[4] || '').trim();
+
+    if (candidateUnit || candidateRange || columns.length >= 2) {
+      return {
+        kind: 'lab',
+        label: candidateLabel,
+        value: candidateValue,
+        unit: candidateUnit || undefined,
+        range: candidateRange || undefined,
+        medicalTerm: candidateLabel,
+        hasBrokenDecimal: hasBrokenDecimal || BROKEN_DECIMAL_REGEX.test(candidateValue),
+        hasMissingLabel: false,
+        hasMissingResultWithUnitOrRange: false,
+      };
+    }
+  }
+
+  // Check if value + unit/range exist WITHOUT a test label (orphan number on left-cropped scan)
+  const orphanRegex =
+    /^(\d+(?:\.\d+)?)\s*(g\/dL|mg\/dL|mmol\/L|mEq\/L|IU\/L|U\/L|ng\/mL|%|µIU\/mL|uIU\/mL)(?:\s+(\d+(?:\.\d+)?\s*(?:-|–|to)\s*\d+(?:\.\d+)?))?$/i;
+  const orphanMatch = normalizedForLab.match(orphanRegex);
+  if (orphanMatch) {
+    return {
+      kind: 'lab',
+      label: '',
+      value: `${orphanMatch[1]} ${orphanMatch[2]}`.trim(),
+      unit: orphanMatch[2],
+      range: orphanMatch[3],
+      hasBrokenDecimal,
+      hasMissingLabel: true,
+      hasMissingResultWithUnitOrRange: false,
+    };
+  }
+
+  // Check if test label + unit/range exist, but glare completely washed out the middle result number!
+  // e.g. "Hemoglobin   g/dL   12.0 - 15.5"
+  const missingResultRegex =
+    /^([A-Za-z][A-Za-z\s(),/-]{2,}?)\s+(g\/dL|mg\/dL|mmol\/L|mEq\/L|IU\/L|U\/L|ng\/mL|%|µIU\/mL|uIU\/mL)\s+(\d+(?:\.\d+)?\s*(?:-|–|to)\s*\d+(?:\.\d+)?)$/i;
+  const missingMatch = normalizedForLab.match(missingResultRegex);
+  if (missingMatch) {
+    return {
+      kind: 'lab',
+      label: missingMatch[1].trim(),
+      unit: missingMatch[2].trim(),
+      range: missingMatch[3].trim(),
+      medicalTerm: missingMatch[1].trim(),
+      hasBrokenDecimal: false,
+      hasMissingLabel: false,
+      hasMissingResultWithUnitOrRange: true,
+    };
+  }
+
+  // Multi-column fallback inspection
+  let foundUnit: string | undefined;
+  let foundRange: string | undefined;
+  let foundVal: string | undefined;
+  const labelParts: string[] = [];
+
+  for (const col of columns) {
+    if (!foundRange && RANGE_TOKEN_REGEX.test(col)) {
+      foundRange = col;
+    } else if (!foundUnit && KNOWN_UNITS_REGEX.test(col)) {
+      foundUnit = col;
+    } else if (!foundVal && /^(\d+(?:\.\d+)?|\d+\.|\.\d+)$/.test(col)) {
+      foundVal = col;
+    } else {
+      labelParts.push(col);
+    }
+  }
+
+  if (foundVal && labelParts.length === 0 && (foundUnit || foundRange)) {
+    return {
+      kind: 'lab',
+      label: '',
+      value: foundUnit ? `${foundVal} ${foundUnit}` : foundVal,
+      unit: foundUnit,
+      range: foundRange,
+      hasBrokenDecimal,
+      hasMissingLabel: true,
+      hasMissingResultWithUnitOrRange: false,
+    };
+  }
+
+  if (!foundVal && labelParts.length > 0 && (foundUnit || foundRange)) {
+    return {
+      kind: 'lab',
+      label: labelParts.join(' '),
+      unit: foundUnit,
+      range: foundRange,
+      medicalTerm: labelParts.join(' '),
+      hasBrokenDecimal,
+      hasMissingLabel: false,
+      hasMissingResultWithUnitOrRange: true,
+    };
+  }
+
+  if (foundVal && labelParts.length > 0) {
+    const lbl = labelParts.join(' ');
+    return {
+      kind: 'lab',
+      label: lbl,
+      value: foundVal,
+      unit: foundUnit,
+      range: foundRange,
+      medicalTerm: lbl,
+      hasBrokenDecimal: hasBrokenDecimal || BROKEN_DECIMAL_REGEX.test(foundVal),
+      hasMissingLabel: false,
+      hasMissingResultWithUnitOrRange: false,
+    };
+  }
+
+  return {
+    kind: 'generic',
+    label: joined,
+    medicalTerm: joined.split(/\s+/).slice(0, 3).join(' '),
+    hasBrokenDecimal,
+    hasMissingLabel: false,
+    hasMissingResultWithUnitOrRange: false,
+  };
+}
+
+/**
+ * Resolves which row(s) match the user's horizontal guide, or identifies glare,
+ * obscured decimals, unmatched labels, or unreadable handwriting.
+ */
+export function resolveIntendedRow(
+  capture: NativeOcrCaptureResult,
+  guideNormalizedY: number
+): ScanResolution {
+  const allRows = reconstructRowsFromCapture(capture);
+  const contentRows = allRows.filter((r) => r.kind !== 'header');
+
+  // Detect unreadable handwriting: ink strokes are clearly visible inside the guide band,
+  // yet printed Latin OCR produced either zero usable lines or very low confidence gibberish.
+  const lowConfHandwriting =
+    allRows.length > 0 &&
+    allRows.every(
+      (r) =>
+        r.minConfidence < 0.42 ||
+        (r.rawText.replace(/[^A-Za-z0-9]/g, '').length <= 3 && capture.guideInkStrokeRatio >= 0.045)
+    );
+
+  if ((allRows.length === 0 && capture.guideInkStrokeRatio >= 0.045) || lowConfHandwriting) {
+    return { status: 'unreadable_handwriting', allRows };
+  }
+
+  const candidatePool = contentRows.length > 0 ? contentRows : allRows;
+  if (candidatePool.length === 0) {
+    return { status: 'no_clear_line', allRows };
+  }
+
+  // Band around the horizontal guide (e.g. +/- 0.055 normalized viewport height)
+  const guideHalfBand = 0.055;
+  const bandMinY = guideNormalizedY - guideHalfBand;
+  const bandMaxY = guideNormalizedY + guideHalfBand;
+
+  const overlapping = candidatePool.filter(
+    (r) => r.rect.bottom >= bandMinY && r.rect.top <= bandMaxY
+  );
+
+  let matched: ReconstructedRow[];
+  if (overlapping.length >= 2) {
+    overlapping.sort(
+      (a, b) => Math.abs(a.rect.centerY - guideNormalizedY) - Math.abs(b.rect.centerY - guideNormalizedY)
+    );
+    matched = overlapping.slice(0, 2).sort((a, b) => a.rect.centerY - b.rect.centerY);
+  } else if (overlapping.length === 1) {
+    // Also check if an adjacent row is almost equidistant to the guide line (straddling two rows)
+    const primary = overlapping[0];
+    const primaryDist = Math.abs(primary.rect.centerY - guideNormalizedY);
+    const runnerUp = candidatePool
+      .filter((r) => r.id !== primary.id)
+      .sort(
+        (a, b) =>
+          Math.abs(a.rect.centerY - guideNormalizedY) - Math.abs(b.rect.centerY - guideNormalizedY)
+      )[0];
+
+    if (
+      runnerUp &&
+      Math.abs(runnerUp.rect.centerY - guideNormalizedY) <= 0.075 &&
+      Math.abs(Math.abs(runnerUp.rect.centerY - guideNormalizedY) - primaryDist) <= 0.025
+    ) {
+      matched = [primary, runnerUp].sort((a, b) => a.rect.centerY - b.rect.centerY);
+    } else {
+      matched = [primary];
+    }
+  } else {
+    // Pick nearest row if reasonably close to guide (<= 0.14 viewport height)
+    const sortedByDist = [...candidatePool].sort(
+      (a, b) => Math.abs(a.rect.centerY - guideNormalizedY) - Math.abs(b.rect.centerY - guideNormalizedY)
+    );
+    const closest = sortedByDist[0];
+    if (Math.abs(closest.rect.centerY - guideNormalizedY) > 0.16) {
+      return { status: 'no_clear_line', allRows };
+    }
+    const second = sortedByDist[1];
+    if (
+      second &&
+      Math.abs(
+        Math.abs(second.rect.centerY - guideNormalizedY) -
+          Math.abs(closest.rect.centerY - guideNormalizedY)
+      ) <= 0.02
+    ) {
+      matched = [closest, second].sort((a, b) => a.rect.centerY - b.rect.centerY);
+    } else {
+      matched = [closest];
+    }
+  }
+
+  // If two rows match, ask "Upper or lower?" BEFORE attempting to read either one!
+  if (matched.length === 2) {
+    return {
+      status: 'ambiguous_two_rows',
+      upperRow: matched[0],
+      lowerRow: matched[1],
+      allRows,
+    };
+  }
+
+  return validateSingleSelectedRow(matched[0], capture.guideGlareRatio, allRows);
+}
+
+export function validateSingleSelectedRow(
+  row: ReconstructedRow,
+  guideGlareRatio: number,
+  allRows: ReconstructedRow[]
+): ScanResolution {
+  if (row.hasMissingLabel && row.value) {
+    return {
+      status: 'unmatched_value',
+      orphanValue: row.value,
+      suspectRow: row,
+      allRows,
+    };
+  }
+
+  if (row.hasBrokenDecimal) {
+    return {
+      status: 'unclear_glare_or_decimal',
+      reason: 'glare_decimal',
+      affectedLabel: row.label,
+      suspectRow: row,
+      allRows,
+    };
+  }
+
+  if (row.hasMissingResultWithUnitOrRange) {
+    return {
+      status: 'unclear_glare_or_decimal',
+      reason: 'missing_value',
+      affectedLabel: row.label,
+      suspectRow: row,
+      allRows,
+    };
+  }
+
+  if (guideGlareRatio >= 0.22 && row.minConfidence < 0.65) {
+    return {
+      status: 'unclear_glare_or_decimal',
+      reason: 'glare_decimal',
+      affectedLabel: row.label,
+      suspectRow: row,
+      allRows,
+    };
+  }
+
+  return {
+    status: 'matched_single',
+    row,
+    allRows,
+  };
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SwasthyaSaathi AI</string>
+    <string name="title_activity_main">SwasthyaSaathi AI</string>
+    <string name="package_name">in.swasthyasaathi.ai</string>
+    <string name="custom_url_scheme">in.swasthyasaathi.ai</string>
+</resources>

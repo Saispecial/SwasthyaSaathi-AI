@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1440" viewBox="0 0 1080 1440">
+  <rect width="1080" height="1440" fill="#FCFCF9"/>
+  <rect x="60" y="70" width="960" height="8" fill="#0F4C5C"/>
+  <text x="70" y="140" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="bold" fill="#111827">JANANI DIAGNOSTIC LABORATORY (FICTIONAL)</text>
+  <text x="70" y="195" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#374151">Patient: Aarav Sharma (Demo)    Age/Sex: 58/M    Date: 30-Nov-2026</text>
+  <line x1="70" y1="240" x2="1010" y2="240" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="75" y="300" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="bold" fill="#1F2937">TEST NAME</text>
+  <text x="520" y="300" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="bold" fill="#1F2937">RESULT</text>
+  <text x="690" y="300" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="bold" fill="#1F2937">UNIT</text>
+  <text x="820" y="300" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="bold" fill="#1F2937">REFERENCE RANGE</text>
+  <line x1="70" y1="325" x2="1010" y2="325" stroke="#9CA3AF" stroke-width="2"/>
+
+  <!-- Row 1 -->
+  <text x="75" y="620" font-family="Arial, Helvetica, sans-serif" font-size="32" fill="#000000">Hemoglobin</text>
+  <text x="520" y="620" font-family="Arial, Helvetica, sans-serif" font-size="32" fill="#000000">10.8</text>
+  <text x="690" y="620" font-family="Arial, Helvetica, sans-serif" font-size="32" fill="#000000">g/dL</text>
+  <text x="820" y="620" font-family="Arial, Helvetica, sans-serif" font-size="32" fill="#000000">12.0 - 15.5</text>
+
+  <!-- Row 2 -->
+  <text x="75" y="720" font-family="Arial, Helvetica, sans-serif" font-size="32" fill="#000000">Fasting Blood Glucose</text>
+  <text x="520" y="720" font-family="Arial, Helvetica, sans-serif" font-size="32" fill="#000000">126</text>
+  <text x="690" y="720" font-family="Arial, Helvetica, sans-serif" font-size="32" fill="#000000">mg/dL</text>
+  <text x="820" y="720" font-family="Arial, Helvetica, sans-serif" font-size="32" fill="#000000">70 - 100</text>
+</svg>

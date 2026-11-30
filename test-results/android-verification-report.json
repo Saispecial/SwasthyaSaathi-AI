@@ -1,0 +1,17 @@
+{
+  "timestamp": "2026-11-30T09:58:31.485Z",
+  "device": "sdk_gphone64_x86_64",
+  "androidVersion": "16",
+  "pageSizeKb": "4096",
+  "scenarios": {
+    "offlineFirstLaunchScan": {
+      "passed": true,
+      "onboardingLanguageButtons": 11,
+      "welcomeCaption": "Would you like me to read a document or record a measurement?",
+      "liveCameraCapturedOk": true,
+      "matchedRowText": "Hemoglobin  10.8  g/dL  12.0 - 15.5"
+    }
+  },
+  "languageMatrix": [],
+  "privacyAudit": {}
+}

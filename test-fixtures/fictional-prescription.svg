@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1440" viewBox="0 0 1080 1440">
+  <rect width="1080" height="1440" fill="#FCFCF9"/>
+  <rect x="60" y="70" width="960" height="8" fill="#0F4C5C"/>
+  <text x="70" y="140" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="bold" fill="#111827">SEVA COMMUNITY CLINIC — PRESCRIPTION (FICTIONAL)</text>
+  <text x="70" y="195" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#374151">Dr. Meera Kulkarni, MBBS (Reg. 00000-DEMO)    Date: 30-Nov-2026</text>
+  <line x1="70" y1="240" x2="1010" y2="240" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="75" y="645" font-family="Arial, Helvetica, sans-serif" font-size="30" fill="#000000">Tab. Metformin 500 mg   1 tablet twice daily after food   30 days</text>
+  <text x="75" y="760" font-family="Arial, Helvetica, sans-serif" font-size="30" fill="#000000">Tab. Amlodipine 5 mg   1 tablet once daily in the morning   30 days</text>
+</svg>

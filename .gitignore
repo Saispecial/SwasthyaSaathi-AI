@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+backend/node_modules/
+
+# Build outputs
+dist/
+backend/.next/
+backend/out/
+
+# Android build caches and binary deliverables (publish APKs as Release assets)
+*.apk
+*.aab
+*.jks
+*.keystore
+*.tsbuildinfo
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+android/app/src/main/assets/public/
+
+# Secrets and certificates (never commit keys)
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+backend/certs/*.pem
+backend/certs/*.key
+backend/certs/*.crt
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
