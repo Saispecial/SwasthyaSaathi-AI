@@ -2,7 +2,7 @@
 
 ## 1. Install the APK on Any Android Phone (No ADB Needed)
 
-1. [Download the gallery preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-gallery-preview/SwasthyaSaathi-AI-gallery-update-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
+1. [Download the gallery preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-full-page-preview/SwasthyaSaathi-AI-full-page-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
 2. Tap the `.apk` file on your phone and allow **Install unknown apps** if prompted.
 3. Open **SwasthyaSaathi AI**.
 
@@ -23,9 +23,9 @@
 
 ## 3. Scan a report or prescription
 
-- **Live camera**. Tap **Scan Lab Report** or **Scan Prescription**, allow camera access, align a printed row with the guide, then tap **Scan**. If camera access is denied, use **Open settings**, **Try a sample**, or the gallery.
+- **Live camera**. Tap **Scan Lab Report** or **Scan Prescription**, allow camera access, fit the full page inside the preview, then tap **Scan**. If camera access is denied, use **Open settings**, **Try a sample**, or the gallery.
 - **Gallery**. Tap **Choose a photo from gallery** on Home, choose **Lab Report** or **Prescription**, then select a clear image. The gallery option is also available from either scan screen.
-- **Listen and follow up**. The app automatically reads the first clear result or printed instruction in your selected language. Gallery imports keep readable rows available while you review the page. Ask “Repeat my glucose value” to hear the printed reading or “What does blood sugar measure?” for a general Gemini explanation. You can speak or type the question.
+- **Listen and follow up**. The app automatically reads the first clear result or printed instruction in your selected language. Both capture methods keep readable rows available while you review the page. Ask “Repeat my glucose value” to hear the printed reading or “What does blood sugar measure?” for a general Gemini explanation. You can speak or type the question.
 - **If text is unclear**. Try a new photo that shows the whole page without glare. Confirm unclear prescription details with a pharmacist.
 
 The photo and extracted readings stay on the device during the review. The explanation request sends the matched test or medicine name and selected language.

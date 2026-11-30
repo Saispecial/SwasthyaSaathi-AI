@@ -4,7 +4,7 @@ Multilingual Android mobile companion (React + TypeScript + Capacitor + custom n
 
 ## Deliverables
 
-- **Installable Android APK:** [Download the Android APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-gallery-preview/SwasthyaSaathi-AI-gallery-update-debug.apk) (debug preview with camera and gallery import)
+- **Installable Android APK:** [Download the Android APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-full-page-preview/SwasthyaSaathi-AI-full-page-debug.apk) (debug preview with camera and gallery import)
 - **Patient & Tester User Guide:** [USER_GUIDE.md](USER_GUIDE.md)
 - **Printable Verification Fixtures:** [test-fixtures/printable-test-sheets.html](test-fixtures/printable-test-sheets.html), [two-row-lab-report.svg](test-fixtures/two-row-lab-report.svg), [fictional-prescription.svg](test-fixtures/fictional-prescription.svg), [obscured-decimal-lab-report.svg](test-fixtures/obscured-decimal-lab-report.svg)
 - **Native Android Plugin:** [SwasthyaOcrPlugin.java](android/app/src/main/java/in/swasthyasaathi/ai/SwasthyaOcrPlugin.java)
@@ -66,7 +66,7 @@ cd android
 
 ## Verification status
 
-The gallery preview passed 18 automated tests, including both document import flows through the mocked Android bridge. The debug APK built and its signature verified. Live Gemini requests returned explanations in Telugu and Hindi. The Android gallery picker, OCR and playback still need a physical-phone check.
+The full-page preview passed 18 automated tests, including full-page camera capture and both document import flows through the mocked Android bridge. The debug APK built and its signature verified. Live Gemini requests returned explanations in Telugu and Hindi. The Android gallery picker, OCR and playback still need a physical-phone check.
 
 On 30 November 2026, frontend tests passed 11/11 and backend tests passed 4/4. Both production builds passed. Frontend and backend npm audits reported zero vulnerabilities. The fallback tests execute the actual provider implementation with mocked network responses.
 

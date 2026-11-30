@@ -74,6 +74,10 @@ import { handwritingCopy, journeyCopy } from './i18n/journeyCopy';
 import { galleryCopy } from './i18n/galleryCopy';
 import { findQuestionRow, prepareGalleryPhoto, readGalleryDocument } from './ocr/galleryDocument';
 
+function pagePrompt(text: string): string {
+  return text.match(/^.+?[.।](?:\s|$)/)?.[0].trim() ?? text;
+}
+
 type DocumentKind = 'lab' | 'prescription';
 type ScreenMode = 'onboarding' | 'home' | 'scan' | 'measure' | 'history';
 
@@ -98,8 +102,9 @@ export function App() {
   const [documentKind, setDocumentKind] = useState<DocumentKind>('lab');
   const [cameraPhase, setCameraPhase] = useState<'idle' | 'opening' | 'scanning' | 'failed'>('idle');
   const [sampleMode, setSampleMode] = useState(false);
-  const [galleryRows, setGalleryRows] = useState<ReconstructedRow[] | null>(null);
-  const [gallerySkipped, setGallerySkipped] = useState(false);
+  const [isGalleryPhoto, setIsGalleryPhoto] = useState(false);
+  const [documentRows, setDocumentRows] = useState<ReconstructedRow[] | null>(null);
+  const [documentSkipped, setDocumentSkipped] = useState(false);
   const [showGalleryChooser, setShowGalleryChooser] = useState(false);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const [handwritingConsent, setHandwritingConsent] = useState(false);
@@ -313,7 +318,7 @@ export function App() {
         return;
       }
 
-      await speakAndCaption(screen === 'scan' ? journeyCopy[newLang].align : journeyCopy[newLang].home, newLang);
+      await speakAndCaption(screen === 'scan' ? pagePrompt(journeyCopy[newLang].align) : journeyCopy[newLang].home, newLang);
     },
     [draft, screen, selectedRow, speakAndCaption, translateVerifyAndSpeakRow]
   );
@@ -323,8 +328,9 @@ export function App() {
     cancelExplanation();
     setDocumentKind(kind);
     setSampleMode(false);
-    setGalleryRows(null);
-    setGallerySkipped(false);
+    setDocumentRows(null);
+    setIsGalleryPhoto(false);
+    setDocumentSkipped(false);
     setAllRows([]);
     setHandwritingConsent(false);
     setShowSamplePicker(false);
@@ -367,7 +373,7 @@ export function App() {
       if (generation !== scanGeneration.current) return;
       setCameraLive(true);
       setCameraPhase('idle');
-      void speakAndCaption(ui.align);
+      void speakAndCaption(pagePrompt(ui.align));
     } catch {
       if (generation !== scanGeneration.current) return;
       await stopLiveCamera();
@@ -436,6 +442,24 @@ export function App() {
     ]
   );
 
+  const applyPageCapture = useCallback(async (capture: NativeOcrCaptureResult, generation: number) => {
+    await stopLiveCamera();
+    if (generation !== scanGeneration.current) return;
+    const result = readGalleryDocument(capture, documentKind);
+    setFrozenCapture(capture);
+    setDocumentRows(result.readable);
+    setDocumentSkipped(result.skipped > 0 || !result.readable.length);
+    setAllRows(result.readable);
+    setCameraPhase('idle');
+    const activeLanguage = languageRef.current;
+    if (result.readable[0]) {
+      await translateVerifyAndSpeakRow(result.readable[0], activeLanguage);
+    } else {
+      await speakAndCaption(documentKind === 'prescription'
+        ? journeyCopy[activeLanguage].unclearRx : galleryCopy[activeLanguage][3], activeLanguage);
+    }
+  }, [documentKind, speakAndCaption, stopLiveCamera, translateVerifyAndSpeakRow]);
+
   const handleCaptureLiveFrame = useCallback(async () => {
     if (!cameraLive || capturing.current) return;
     capturing.current = true;
@@ -443,8 +467,8 @@ export function App() {
     cancelExplanation();
     setCameraPhase('scanning');
     try {
-      const capture = await SwasthyaOcr.captureFrameAndRecognize({ guideNormalizedY });
-      if (generation === scanGeneration.current) await applyCaptureOutcome(capture, guideNormalizedY, generation);
+      const capture = await SwasthyaOcr.captureFrameAndRecognize({ guideNormalizedY: 0.5 });
+      if (generation === scanGeneration.current) await applyPageCapture(capture, generation);
     } catch {
       if (generation !== scanGeneration.current) return;
       await stopLiveCamera();
@@ -454,7 +478,7 @@ export function App() {
     } finally {
       capturing.current = false;
     }
-  }, [applyCaptureOutcome, cameraLive, cancelExplanation, guideNormalizedY, speakAndCaption, stopLiveCamera, ui.cameraError]);
+  }, [applyPageCapture, cameraLive, cancelExplanation, speakAndCaption, stopLiveCamera, ui.cameraError]);
 
   const importGalleryPhoto = async (file: File) => {
     const generation = ++scanGeneration.current;
@@ -466,8 +490,9 @@ export function App() {
     setFrozenCapture(null);
     setSelectedRow(null);
     setAllRows([]);
-    setGalleryRows(null);
-    setGallerySkipped(false);
+    setDocumentRows(null);
+    setIsGalleryPhoto(true);
+    setDocumentSkipped(false);
     setAmbiguousPair(null);
     setPendingBelowRow(null);
     setTranslatedLine('');
@@ -479,19 +504,7 @@ export function App() {
       if (generation !== scanGeneration.current) return;
       const capture = await SwasthyaOcr.recognizeBase64Image({ base64Png, guideNormalizedY: 0.5 });
       if (generation !== scanGeneration.current) return;
-      const result = readGalleryDocument(capture, documentKind);
-      setFrozenCapture(capture);
-      setGalleryRows(result.readable);
-      setGallerySkipped(result.skipped > 0 || !result.readable.length);
-      setAllRows(result.readable);
-      setCameraPhase('idle');
-      const activeLanguage = languageRef.current;
-      if (result.readable[0]) {
-        await translateVerifyAndSpeakRow(result.readable[0], activeLanguage);
-      } else {
-        await speakAndCaption(documentKind === 'prescription'
-          ? journeyCopy[activeLanguage].unclearRx : galleryCopy[activeLanguage][3], activeLanguage);
-      }
+      await applyPageCapture(capture, generation);
     } catch {
       if (generation !== scanGeneration.current) return;
       setCameraPhase('failed');
@@ -801,7 +814,7 @@ export function App() {
     ++scanGeneration.current;
     cancelExplanation();
     setFrozenCapture(null);
-    setGalleryRows(null);
+    setDocumentRows(null);
     setAllRows([]);
     setSelectedRow(null);
     setAmbiguousPair(null);
@@ -894,9 +907,9 @@ export function App() {
   const handleUnifiedUserUtterance = useCallback(
     async (rawText: string) => {
       const cmd = classifyUtteranceCommand(rawText, screen);
-      const namedRow = screen === 'scan' && galleryRows ? findQuestionRow(rawText, galleryRows) : undefined;
+      const namedRow = screen === 'scan' && documentRows ? findQuestionRow(rawText, documentRows) : undefined;
       const galleryReading = namedRow ?? selectedRow;
-      if (screen === 'scan' && galleryRows && galleryReading &&
+      if (screen === 'scan' && documentRows && galleryReading &&
         ['repeat_row', 'just_my_number', 'unrecognized'].includes(cmd.type) &&
         /\b(?:repeat|value|range|number|reading|result)\b/i.test(rawText) &&
         !/\b(?:meaning|normal|high|low|why|explain|means?|good|bad|should)\b/i.test(rawText)) {
@@ -970,7 +983,7 @@ export function App() {
             await speakAndCaption(STRINGS['en-IN'].chooseLanguageHint, 'en-IN');
           } else if (screen === 'measure') {
             await processMeasurementInput(cmd.utterance);
-          } else if (screen === 'scan' && galleryRows?.length) {
+          } else if (screen === 'scan' && documentRows?.length) {
             await handleExplainTerm(namedRow ?? selectedRow);
           }
           return;
@@ -982,7 +995,7 @@ export function App() {
       enterHistoryScreen,
       enterMeasurementJourney,
       enterScanJourney,
-      galleryRows,
+      documentRows,
       handleCaptureLiveFrame,
       handleConfirmDisambiguatedRow,
       handleExplainTerm,
@@ -1309,7 +1322,7 @@ export function App() {
           <>
             <h2 className="journey-title">{documentKind === 'lab' ? ui.lab : ui.rx}</h2>
             {sampleMode && <strong className="sample-label">{ui.sample}</strong>}
-            {galleryRows !== null && <strong className="sample-label">{gallery[1]}</strong>}
+            {isGalleryPhoto && documentRows !== null && <strong className="sample-label">{gallery[1]}</strong>}
             <div
               ref={viewportRef}
               hidden={!previewVisible && !frozenCapture}
@@ -1348,16 +1361,7 @@ export function App() {
                     textShadow: '0 1px 4px rgba(0,0,0,0.8)',
                   }}
                 >
-                  {cameraPhase === 'opening' ? ui.opening : ui.align}
-                </div>
-              )}
-
-              {/* Horizontal Reading Guide */}
-              {!frozenCapture && (
-                <div
-                  className="guide-band"
-                  style={{ top: `${guideNormalizedY * 100}%` }}
-                >
+                  {cameraPhase === 'opening' ? ui.opening : pagePrompt(ui.align)}
                 </div>
               )}
 
@@ -1459,7 +1463,7 @@ export function App() {
               </button>
             )}
 
-            {gallerySkipped && <p className="card-panel" role="status">{gallery[3]}</p>}
+            {documentSkipped && <p className="card-panel" role="status">{gallery[3]}</p>}
 
             {cameraPhase === 'failed' && cameraPermission === 'denied' && Capacitor.isNativePlatform() && (
               <button className="choice-btn" onClick={() => void SwasthyaOcr.openAppSettings()}>{ui.settings}</button>
@@ -1663,11 +1667,11 @@ export function App() {
               </div>
             )}
 
-            {galleryRows && galleryRows.length > 1 && (
+            {documentRows && documentRows.length > 1 && (
               <section className="card-panel">
                 <h3>{gallery[2]}</h3>
                 <div className="gallery-rows">
-                  {galleryRows.map((row) => (
+                  {documentRows.map((row) => (
                     <button key={row.id} className="choice-btn gallery-row"
                       aria-pressed={selectedRow?.id === row.id}
                       onClick={() => void translateVerifyAndSpeakRow(row, language)}>

@@ -106,10 +106,15 @@ async function enterScan(selector: string) {
 
 it('from Home opens native lab preview and automatically speaks the exact result and explanation', async () => {
   await mount();
-  native.capture.mockResolvedValueOnce(capture('Hemoglobin 12.4 g/dL 12.0 - 16.0'));
+  const page = capture('Hemoglobin 12.4 g/dL 12.0 - 16.0');
+  page.lines.push({ ...page.lines[0], text: 'Glucose 95 mg/dL 70 - 100',
+    box: { left: 80, top: 800, right: 850, bottom: 840 } });
+  native.capture.mockResolvedValueOnce(page);
   await enterScan('#btn-home-scan-lab');
   await click('#btn-capture-line');
   expect(host.querySelector('#highlight-selected-row')).toBeTruthy();
+  expect(host.querySelectorAll('.gallery-row')).toHaveLength(2);
+  expect(host.querySelector('.guide-band')).toBeNull();
   expect(native.speak.mock.calls.flat().join(' ')).toContain('12.4');
   expect(native.explain).toHaveBeenCalledWith(expect.objectContaining({ contextKind: 'lab_test' }));
   expect(native.speak).toHaveBeenCalledWith('This test measures hemoglobin.', 'en-IN');
