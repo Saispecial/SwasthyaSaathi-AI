@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
   if (!key || process.env.ENABLE_HANDWRITING_DEMO?.trim() !== 'true') {
     return reply({ error: 'HANDWRITING_UNAVAILABLE' }, 503);
   }
-  const models = ['gemini-4-hydrogen', 'gemini-2.5-flash'];
+  const models = ['gemini-2.5-flash', 'gemini-4-hydrogen'];
   const payload = JSON.stringify({
         contents: [{ parts: [
           { text: 'This is an intentionally illegible fictional handwriting demo. Check if there are any clearly readable printed characters. Do not transcribe or guess a medication, dose or time.' },
@@ -30,13 +30,16 @@ export async function POST(req: NextRequest) {
       const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: payload,
+        body: model === 'gemini-2.5-flash'
+          ? JSON.stringify({ ...JSON.parse(payload), generationConfig: { maxOutputTokens: 128, thinkingConfig: { thinkingBudget: 0 } } })
+          : payload,
         signal: AbortSignal.timeout(5500),
       });
       if (response.ok) {
         // The sample is deliberately unreadable. Never show model guesses as instructions.
         return reply({ status: 'unreadable', model });
       }
+      console.info('[handwriting] upstream model=%s status=%d', model, response.status);
       if (![429, 500, 502, 503, 504].includes(response.status)) break;
     } catch {
       // Transient network failures can use the next model within the app's timeout.
