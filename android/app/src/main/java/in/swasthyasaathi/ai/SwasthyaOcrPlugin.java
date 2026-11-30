@@ -1,22 +1,24 @@
 package in.swasthyasaathi.ai;
 
 import android.Manifest;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
+import android.os.Handler;
+import android.os.Looper;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
-import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Base64;
 import android.view.ViewGroup;
 import android.webkit.WebView;
-import android.widget.FrameLayout;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 
 import androidx.annotation.NonNull;
 import androidx.camera.core.CameraSelector;
-import androidx.camera.core.ImageAnalysis;
-import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
@@ -63,10 +65,17 @@ import java.util.concurrent.Executors;
 public class SwasthyaOcrPlugin extends Plugin {
 
     private PreviewView previewView;
+    private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
     private ProcessCameraProvider cameraProvider;
-    private volatile Bitmap latestCameraFrame;
-    private volatile int latestFrameRotation = 0;
-    private ExecutorService cameraExecutor;
+    private final Handler cameraHandler = new Handler(Looper.getMainLooper());
+    private PluginCall pendingPreview;
+    private final Runnable previewTimeout = () -> {
+        if (pendingPreview != null) {
+            pendingPreview.reject("CAMERA_PREVIEW_TIMEOUT");
+            pendingPreview = null;
+            stopCameraInternal();
+        }
+    };
     private TextRecognizer bundledRecognizer;
     private TextToSpeech nativeTts;
     private volatile boolean ttsReady = false;
@@ -74,7 +83,6 @@ public class SwasthyaOcrPlugin extends Plugin {
     @Override
     public void load() {
         super.load();
-        cameraExecutor = Executors.newSingleThreadExecutor();
         bundledRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         nativeTts = new TextToSpeech(getContext(), status -> {
             ttsReady = (status == TextToSpeech.SUCCESS);
@@ -83,10 +91,8 @@ public class SwasthyaOcrPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        clearEphemeralFrame();
-        if (cameraExecutor != null) {
-            cameraExecutor.shutdownNow();
-        }
+        stopCameraInternal();
+        imageExecutor.shutdownNow();
         if (bundledRecognizer != null) {
             bundledRecognizer.close();
         }
@@ -95,13 +101,6 @@ public class SwasthyaOcrPlugin extends Plugin {
             nativeTts.shutdown();
         }
         super.handleOnDestroy();
-    }
-
-    private synchronized void clearEphemeralFrame() {
-        if (latestCameraFrame != null && !latestCameraFrame.isRecycled()) {
-            latestCameraFrame.recycle();
-        }
-        latestCameraFrame = null;
     }
 
     @PluginMethod
@@ -155,88 +154,89 @@ public class SwasthyaOcrPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", getContext().getPackageName(), null));
+        getActivity().startActivity(intent);
+        call.resolve();
+    }
+
+    private void positionPreview(PluginCall call) {
+        WebView webView = getBridge().getWebView();
+        float scale = getContext().getResources().getDisplayMetrics().density;
+        CoordinatorLayout.LayoutParams bounds = new CoordinatorLayout.LayoutParams(
+            Math.max(1, (int) Math.round(call.getDouble("width", 1.0) * scale)),
+            Math.max(1, (int) Math.round(call.getDouble("height", 1.0) * scale))
+        );
+        bounds.leftMargin = webView.getLeft() + (int) Math.round(call.getDouble("left", 0.0) * scale);
+        bounds.topMargin = webView.getTop() + (int) Math.round(call.getDouble("top", 0.0) * scale);
+        previewView.setLayoutParams(bounds);
+    }
+
+    @PluginMethod
+    public void updateCameraBounds(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (previewView != null) positionPreview(call);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void startCameraPreview(PluginCall call) {
         if (getPermissionState("camera") != PermissionState.GRANTED) {
             call.reject("CAMERA_PERMISSION_DENIED");
             return;
         }
-
         getActivity().runOnUiThread(() -> {
+            stopCameraInternal();
+            pendingPreview = call;
+            cameraHandler.postDelayed(previewTimeout, 6500);
             try {
                 WebView webView = getBridge().getWebView();
                 ViewGroup parent = (ViewGroup) webView.getParent();
-
-                if (previewView == null) {
-                    previewView = new PreviewView(getContext());
-                    previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
-                    previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER);
-                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    );
-                    parent.addView(previewView, 0, lp);
-                }
-                previewView.setVisibility( android.view.View.VISIBLE );
+                PreviewView view = new PreviewView(getContext());
+                previewView = view;
+                view.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
+                view.setScaleType(PreviewView.ScaleType.FILL_CENTER);
+                parent.addView(view, parent.indexOfChild(webView));
+                positionPreview(call);
                 webView.setBackgroundColor(Color.TRANSPARENT);
 
-                ListenableFuture<ProcessCameraProvider> future =
-                    ProcessCameraProvider.getInstance(getContext());
+                view.getPreviewStreamState().observe(getActivity(), state -> {
+                    if (state == PreviewView.StreamState.STREAMING && pendingPreview == call) {
+                        pendingPreview = null;
+                        cameraHandler.removeCallbacks(previewTimeout);
+                        JSObject result = new JSObject();
+                        result.put("started", true);
+                        call.resolve(result);
+                    }
+                });
 
+                ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(getContext());
                 future.addListener(() -> {
+                    if (previewView != view) return;
                     try {
                         cameraProvider = future.get();
-                        cameraProvider.unbindAll();
-
-                        Preview preview = new Preview.Builder().build();
-                        preview.setSurfaceProvider(previewView.getSurfaceProvider());
-
-                        ImageAnalysis analysis = new ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build();
-
-                        analysis.setAnalyzer(cameraExecutor, this::cacheLatestFrameInMemory);
-
                         CameraSelector selector = CameraSelector.DEFAULT_BACK_CAMERA;
-                        if (!cameraProvider.hasCamera(selector)) {
-                            selector = CameraSelector.DEFAULT_FRONT_CAMERA;
-                        }
-
-                        cameraProvider.bindToLifecycle(
-                            getActivity(),
-                            selector,
-                            preview,
-                            analysis
-                        );
-
-                        JSObject ret = new JSObject();
-                        ret.put("started", true);
-                        call.resolve(ret);
-                    } catch (Exception ex) {
-                        call.reject("CAMERA_START_FAILED");
+                        if (!cameraProvider.hasCamera(selector)) throw new IllegalStateException();
+                        Preview preview = new Preview.Builder().build();
+                        preview.setSurfaceProvider(view.getSurfaceProvider());
+                        cameraProvider.bindToLifecycle(getActivity(), selector, preview);
+                    } catch (Exception error) {
+                        failPreview(call);
                     }
                 }, ContextCompat.getMainExecutor(getContext()));
-            } catch (Exception e) {
-                call.reject("CAMERA_VIEW_ERROR");
+            } catch (Exception error) {
+                failPreview(call);
             }
         });
     }
 
-    private void cacheLatestFrameInMemory(@NonNull ImageProxy imageProxy) {
-        try {
-            Bitmap bmp = imageProxy.toBitmap();
-            int rotation = imageProxy.getImageInfo().getRotationDegrees();
-            synchronized (this) {
-                if (latestCameraFrame != null && !latestCameraFrame.isRecycled()) {
-                    latestCameraFrame.recycle();
-                }
-                latestCameraFrame = bmp;
-                latestFrameRotation = rotation;
-            }
-        } catch (Exception ignored) {
-            // Never log frame details
-        } finally {
-            imageProxy.close();
-        }
+    private void failPreview(PluginCall call) {
+        if (pendingPreview != call) return;
+        pendingPreview = null;
+        call.reject("CAMERA_START_FAILED");
+        stopCameraInternal();
     }
 
     @PluginMethod
@@ -250,59 +250,49 @@ public class SwasthyaOcrPlugin extends Plugin {
     }
 
     private void stopCameraInternal() {
-        if (cameraProvider != null) {
-            try {
-                cameraProvider.unbindAll();
-            } catch (Exception ignored) {}
+        cameraHandler.removeCallbacks(previewTimeout);
+        if (pendingPreview != null) {
+            pendingPreview.reject("CAMERA_STOPPED");
+            pendingPreview = null;
         }
+        if (cameraProvider != null) cameraProvider.unbindAll();
         if (previewView != null) {
-            previewView.setVisibility(android.view.View.GONE);
+            previewView.getPreviewStreamState().removeObservers(getActivity());
+            if (previewView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) previewView.getParent()).removeView(previewView);
+            }
+            previewView = null;
         }
         if (getBridge() != null && getBridge().getWebView() != null) {
-            getBridge().getWebView().setBackgroundColor(Color.parseColor("#F7F9FB"));
+            getBridge().getWebView().setBackgroundColor(Color.parseColor("#FBF7EF"));
         }
     }
 
     @PluginMethod
     public void captureFrameAndRecognize(PluginCall call) {
-        final double guideY = call.getDouble("guideNormalizedY", 0.45);
-
         getActivity().runOnUiThread(() -> {
-            Bitmap capturedUpright = null;
-            int viewW = 1080;
-            int viewH = 1440;
-
-            if (previewView != null && previewView.getWidth() > 0 && previewView.getHeight() > 0) {
-                viewW = previewView.getWidth();
-                viewH = previewView.getHeight();
-                // PreviewView.getBitmap() already applies sensor rotation, FILL_CENTER scaling, and viewport crop!
-                capturedUpright = previewView.getBitmap();
-            }
-
-            if (capturedUpright == null) {
-                synchronized (this) {
-                    if (latestCameraFrame != null && !latestCameraFrame.isRecycled()) {
-                        capturedUpright = rotateAndCenterCrop(
-                            latestCameraFrame,
-                            latestFrameRotation,
-                            viewW,
-                            viewH
-                        );
-                    }
-                }
-            }
-
-            stopCameraInternal();
-            clearEphemeralFrame();
-
-            if (capturedUpright == null) {
-                call.reject("NO_CAMERA_FRAME_AVAILABLE");
-                return;
-            }
-
-            final Bitmap finalBitmap = capturedUpright;
-            runBundledMlKitOnBitmap(finalBitmap, guideY, call);
+            PreviewView view = previewView;
+            capturePreviewBitmap(view, call, 5);
         });
+    }
+
+    private void capturePreviewBitmap(PreviewView view, PluginCall call, int retries) {
+        if (view == null || view != previewView) {
+            call.reject("CAMERA_STOPPED");
+            return;
+        }
+        Bitmap frame = view.getPreviewStreamState().getValue() == PreviewView.StreamState.STREAMING
+            ? view.getBitmap() : null;
+        if (frame == null) {
+            if (retries > 0) {
+                cameraHandler.postDelayed(() -> capturePreviewBitmap(view, call, retries - 1), 120);
+            } else {
+                call.reject("NO_CAMERA_FRAME_AVAILABLE");
+            }
+            return;
+        }
+        stopCameraInternal();
+        runBundledMlKitOnBitmap(frame, call.getDouble("guideNormalizedY", 0.45), call);
     }
 
     @PluginMethod
@@ -314,7 +304,7 @@ public class SwasthyaOcrPlugin extends Plugin {
             return;
         }
 
-        cameraExecutor.execute(() -> {
+        imageExecutor.execute(() -> {
             try {
                 byte[] decoded = Base64.decode(base64Png, Base64.DEFAULT);
                 Bitmap bmp = BitmapFactory.decodeByteArray(decoded, 0, decoded.length);
@@ -425,42 +415,7 @@ public class SwasthyaOcrPlugin extends Plugin {
         return obj;
     }
 
-    private Bitmap rotateAndCenterCrop(Bitmap src, int rotationDeg, int targetW, int targetH) {
-        Bitmap rotated = src;
-        if (rotationDeg != 0) {
-            Matrix m = new Matrix();
-            m.postRotate(rotationDeg);
-            rotated = Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
-        }
 
-        int rw = rotated.getWidth();
-        int rh = rotated.getHeight();
-        if (targetW <= 0 || targetH <= 0) {
-            return rotated;
-        }
-
-        float viewAspect = (float) targetW / (float) targetH;
-        float imgAspect = (float) rw / (float) rh;
-
-        int cropW = rw;
-        int cropH = rh;
-        int cropX = 0;
-        int cropY = 0;
-
-        if (imgAspect > viewAspect) {
-            cropW = Math.max(1, Math.round(rh * viewAspect));
-            cropX = (rw - cropW) / 2;
-        } else {
-            cropH = Math.max(1, Math.round(rw / viewAspect));
-            cropY = (rh - cropH) / 2;
-        }
-
-        Bitmap cropped = Bitmap.createBitmap(rotated, cropX, cropY, cropW, cropH);
-        if (rotated != src && rotated != cropped && !rotated.isRecycled()) {
-            rotated.recycle();
-        }
-        return cropped;
-    }
 
     private double[] analyzeGuideBandPixels(Bitmap bmp, double guideY) {
         int w = bmp.getWidth();

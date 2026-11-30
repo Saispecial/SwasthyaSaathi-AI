@@ -4,7 +4,7 @@ import { detectMeasurementType } from '../measurement/parser';
 export type HighLevelCommand =
   | { type: 'switch_language'; lang: LanguageCode }
   | { type: 'stop_playback' }
-  | { type: 'go_scan' }
+  | { type: 'go_scan'; kind?: 'lab' | 'prescription' }
   | { type: 'go_measure'; initialUtterance?: string }
   | { type: 'go_history' }
   | { type: 'capture_line' }
@@ -51,6 +51,12 @@ export function classifyUtteranceCommand(
     return { type: 'stop_playback' };
   }
 
+  if (currentScreen === 'home') {
+    if (/\b(?:scan|read)\s+(?:a |the |my )?prescription\b/i.test(text)) return { type: 'go_scan', kind: 'prescription' };
+    if (/\b(?:scan|read)\s+(?:a |the |my )?lab report\b/i.test(text)) return { type: 'go_scan', kind: 'lab' };
+    if (/\brecord\s+(?:a |my )?reading\b/i.test(text)) return { type: 'go_measure' };
+  }
+
   // 3. Scan-specific intents when on scan screen
   if (currentScreen === 'scan') {
     if (
@@ -63,7 +69,7 @@ export function classifyUtteranceCommand(
     }
 
     if (
-      /\b(?:just\s+my\s+number|only\s+(?:my\s+)?number|just\s+the\s+(?:value|result))\b/i.test(
+      /\b(?:repeat\s+(?:that|my|the)\s+number|just\s+my\s+number|only\s+(?:my\s+)?number|just\s+the\s+(?:value|result))\b/i.test(
         lower
       ) ||
       /(?:सिर्फ मेरा नंबर|फक्त माझा आकडा|শুধু আমার নম্বর|ફક્ત મારો નંબર|ನನ್ನ ಸಂಖ್ಯೆ ಮಾತ್ರ|എന്റെ നമ്പർ മാത്രം|କେବଳ ମୋ ନମ୍ବର|ਸਿਰਫ਼ ਮੇਰਾ ਨੰਬਰ|என் எண் மட்டும்|నా నంబర్ మాత్రమే)/.test(
@@ -170,7 +176,7 @@ export function classifyUtteranceCommand(
   }
 
   // If user speaks a measurement directly on Home (e.g. "My BP is one twenty over eighty" or "माझा pulse seventy-eight आहे")
-  if (detectMeasurementType(text)) {
+  if (currentScreen === 'home' && detectMeasurementType(text)) {
     return { type: 'go_measure', initialUtterance: text };
   }
 

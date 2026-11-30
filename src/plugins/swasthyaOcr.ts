@@ -41,11 +41,15 @@ export interface PermissionStatusResult {
   microphone: 'granted' | 'denied' | 'prompt';
 }
 
+export interface CameraBounds { left: number; top: number; width: number; height: number }
+
 export interface SwasthyaOcrPluginInterface {
   checkPermissionsStatus(): Promise<PermissionStatusResult>;
   requestCameraAccess(): Promise<{ camera: 'granted' | 'denied' }>;
   requestMicrophoneAccess(): Promise<{ microphone: 'granted' | 'denied' }>;
-  startCameraPreview(options: { guideNormalizedY: number }): Promise<{ started: boolean }>;
+  startCameraPreview(options: CameraBounds): Promise<{ started: boolean }>;
+  updateCameraBounds(options: CameraBounds): Promise<void>;
+  openAppSettings(): Promise<void>;
   stopCameraPreview(): Promise<{ stopped: boolean }>;
   captureFrameAndRecognize(options: { guideNormalizedY: number }): Promise<NativeOcrCaptureResult>;
   recognizeBase64Image(options: {

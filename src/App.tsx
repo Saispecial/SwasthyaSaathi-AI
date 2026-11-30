@@ -2,6 +2,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   Activity,
+  ArrowLeft,
+  ChevronRight,
+  FlaskConical,
+  HeartPulse,
+  ImagePlus,
+  MessageCircle,
+  Pause,
   Camera,
   Check,
   FileText,
@@ -15,6 +22,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import './App.css';
+import './journey.css';
 import { speechController } from './audio/speechController';
 import {
   renderSampleFixtureToPngDataUrl,
@@ -34,7 +42,6 @@ import {
   createEmptyDraft,
   type MeasurementDraft,
 } from './measurement/draftManager';
-import { verifyNumericFieldsBeforePlayback } from './ocr/numericVerifier';
 import {
   resolveIntendedRow,
   validateSingleSelectedRow,
@@ -50,7 +57,6 @@ import {
   setRuntimeBackendUrl,
   setRuntimeSimulateGeminiOutage,
   subscribeOutboundDisclosure,
-  translateSelectedLineApi,
   type OutboundDisclosureKind,
 } from './services/apiClient';
 import {
@@ -64,6 +70,11 @@ import {
   type SavedMeasurementRecord,
 } from './storage/db';
 
+import { handwritingCopy, journeyCopy } from './i18n/journeyCopy';
+import { galleryCopy } from './i18n/galleryCopy';
+import { findQuestionRow, prepareGalleryPhoto, readGalleryDocument } from './ocr/galleryDocument';
+
+type DocumentKind = 'lab' | 'prescription';
 type ScreenMode = 'onboarding' | 'home' | 'scan' | 'measure' | 'history';
 
 export function App() {
@@ -84,6 +95,21 @@ export function App() {
   const [typedInput, setTypedInput] = useState('');
 
   // Journey 1: Scan & Selected Row state
+  const [documentKind, setDocumentKind] = useState<DocumentKind>('lab');
+  const [cameraPhase, setCameraPhase] = useState<'idle' | 'opening' | 'scanning' | 'failed'>('idle');
+  const [sampleMode, setSampleMode] = useState(false);
+  const [galleryRows, setGalleryRows] = useState<ReconstructedRow[] | null>(null);
+  const [gallerySkipped, setGallerySkipped] = useState(false);
+  const [showGalleryChooser, setShowGalleryChooser] = useState(false);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const [handwritingConsent, setHandwritingConsent] = useState(false);
+  const [explaining, setExplaining] = useState(false);
+  const [onboardingChoice, setOnboardingChoice] = useState<LanguageCode>('en-IN');
+  const [savedReading, setSavedReading] = useState(false);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const scanGeneration = useRef(0);
+  const capturing = useRef(false);
   const [guideNormalizedY, setGuideNormalizedY] = useState(0.45);
   const [cameraLive, setCameraLive] = useState(false);
   const [showSamplePicker, setShowSamplePicker] = useState(false);
@@ -119,6 +145,11 @@ export function App() {
   const [healthStatus, setHealthStatus] = useState<string>('Not checked');
 
   const s = STRINGS[language];
+  const ui = journeyCopy[language];
+  const gallery = galleryCopy[language];
+  const languageRef = useRef(language);
+  languageRef.current = language;
+  const [tryHandwriting, shareSample, handwritingUnavailable] = handwritingCopy[language];
 
   const speakAndCaption = useCallback(
     async (text: string, langOverride?: LanguageCode) => {
@@ -152,7 +183,7 @@ export function App() {
         if (savedLang) {
           setLanguage(savedLang);
           setScreen('home');
-          const welcome = STRINGS[savedLang].welcomePrompt;
+          const welcome = journeyCopy[savedLang].home;
           setCaption(welcome);
           void speechController.speak(welcome, savedLang);
         } else {
@@ -173,17 +204,41 @@ export function App() {
     })();
   }, []);
 
-  // Manage transparent body class while live native CameraX preview is active
+  const previewVisible = screen === 'scan' && !frozenCapture && !showSamplePicker &&
+    (cameraLive || cameraPhase === 'opening');
+  const getCameraBounds = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return { left: rect.left + el.clientLeft, top: rect.top + el.clientTop,
+      width: el.clientWidth, height: el.clientHeight };
+  }, []);
+
   useEffect(() => {
-    if (cameraLive && screen === 'scan' && !frozenCapture) {
-      document.body.classList.add('native-camera-live');
-    } else {
-      document.body.classList.remove('native-camera-live');
-    }
-    return () => {
-      document.body.classList.remove('native-camera-live');
+    if (!previewVisible || !Capacitor.isNativePlatform()) return;
+    document.documentElement.classList.add('native-camera-live');
+    const update = () => {
+      const bounds = getCameraBounds();
+      if (bounds) void SwasthyaOcr.updateCameraBounds(bounds).catch(() => {});
     };
-  }, [cameraLive, screen, frozenCapture]);
+    const observer = new ResizeObserver(update);
+    if (viewportRef.current) observer.observe(viewportRef.current);
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+      document.documentElement.classList.remove('native-camera-live');
+    };
+  }, [getCameraBounds, previewVisible]);
+
+  const cancelExplanation = useCallback(() => {
+    ++rowEpochRef.current;
+    rowAbortRef.current?.abort();
+    setExplaining(false);
+    void speechController.interruptPlayback();
+  }, []);
 
   const stopLiveCamera = useCallback(async () => {
     setCameraLive(false);
@@ -196,54 +251,40 @@ export function App() {
     }
   }, []);
 
-  // Translate, verify numeric fields, and speak a newly selected row
-  const translateVerifyAndSpeakRow = useCallback(
-    async (row: ReconstructedRow, targetLang: LanguageCode) => {
-      if (rowAbortRef.current) {
-        rowAbortRef.current.abort();
-      }
-      const abort = new AbortController();
-      rowAbortRef.current = abort;
-      const myEpoch = ++rowEpochRef.current;
-      activeRowIdRef.current = row.id;
+  const translateVerifyAndSpeakRow = useCallback(async (row: ReconstructedRow, targetLang: LanguageCode) => {
+    cancelExplanation();
+    const abort = new AbortController();
+    rowAbortRef.current = abort;
+    const epoch = rowEpochRef.current;
+    activeRowIdRef.current = row.id;
+    setSelectedRow(row);
+    setAmbiguousPair(null);
+    setPendingBelowRow(null);
+    setTermExplanation('');
+    setExplainFailed(false);
 
-      setSelectedRow(row);
-      setAmbiguousPair(null);
-      setPendingBelowRow(null);
-      setTermExplanation('');
-      setExplainFailed(false);
-
-      // Build canonical English reading of the structured row first
-      const englishSourceReading = formatStructuredRowLocally(row, 'en-IN');
-
-      let candidateText = formatStructuredRowLocally(row, targetLang);
-      if (targetLang !== 'en-IN' && navigator.onLine) {
-        const apiRes = await translateSelectedLineApi({
-          text: englishSourceReading,
-          targetLanguageCode: targetLang,
-          signal: abort.signal,
-        });
-        // Ignore late reply if user changed row or rescanned!
-        if (myEpoch !== rowEpochRef.current || activeRowIdRef.current !== row.id) {
-          return;
-        }
-        if (apiRes.ok && apiRes.translatedText) {
-          candidateText = apiRes.translatedText;
-        }
-      }
-
-      if (myEpoch !== rowEpochRef.current || activeRowIdRef.current !== row.id) {
-        return;
-      }
-
-      // Mandatory numeric verification against the selected source row BEFORE playback!
-      const verified = verifyNumericFieldsBeforePlayback(row, candidateText, targetLang);
-      setTranslatedLine(verified.finalText);
-      setCaption(verified.finalText);
-      await speechController.speak(verified.finalText, targetLang);
-    },
-    []
-  );
+    const reading = formatStructuredRowLocally(row, targetLang);
+    setTranslatedLine(reading);
+    setCaption(reading);
+    if (row.kind !== 'lab') {
+      await speechController.speak(reading, targetLang);
+      return;
+    }
+    setExplaining(true);
+    const explanation = navigator.onLine
+      ? explainTermGeminiApi({ term: row.label, contextKind: 'lab_test', targetLanguageCode: targetLang, signal: abort.signal })
+      : Promise.resolve({ ok: false, explanation: undefined });
+    await speechController.speak(reading, targetLang);
+    const result = await explanation;
+    if (epoch !== rowEpochRef.current) return;
+    setExplaining(false);
+    if (result.ok && result.explanation) {
+      setTermExplanation(result.explanation);
+      await speakAndCaption(result.explanation, targetLang);
+    } else {
+      setExplainFailed(true);
+    }
+  }, [cancelExplanation, speakAndCaption]);
 
   // Apply language choice (either during onboarding or mid-journey while preserving row/draft!)
   const handleSelectLanguage = useCallback(
@@ -255,7 +296,7 @@ export function App() {
 
       if (screen === 'onboarding') {
         setScreen('home');
-        await speakAndCaption(STRINGS[newLang].welcomePrompt, newLang);
+        await speakAndCaption(journeyCopy[newLang].home, newLang);
         return;
       }
 
@@ -272,16 +313,24 @@ export function App() {
         return;
       }
 
-      await speakAndCaption(STRINGS[newLang].welcomePrompt, newLang);
+      await speakAndCaption(screen === 'scan' ? journeyCopy[newLang].align : journeyCopy[newLang].home, newLang);
     },
     [draft, screen, selectedRow, speakAndCaption, translateVerifyAndSpeakRow]
   );
 
-  // Start Read Document journey (requests camera permission when needed; offers sample doc if denied)
-  const enterScanJourney = useCallback(async () => {
-    await speechController.interruptPlayback();
-    rowEpochRef.current += 1;
-    activeRowIdRef.current = null;
+  const enterScanJourney = useCallback(async (kind: DocumentKind = documentKind, fromGallery = false) => {
+    const generation = ++scanGeneration.current;
+    cancelExplanation();
+    setDocumentKind(kind);
+    setSampleMode(false);
+    setGalleryRows(null);
+    setGallerySkipped(false);
+    setAllRows([]);
+    setHandwritingConsent(false);
+    setShowSamplePicker(false);
+    setShowGalleryChooser(false);
+    setCameraPhase(fromGallery ? 'idle' : 'opening');
+    setGuideNormalizedY(0.5);
     setFrozenCapture(null);
     setSelectedRow(null);
     setAmbiguousPair(null);
@@ -290,41 +339,52 @@ export function App() {
     setTermExplanation('');
     setExplainFailed(false);
     setScreen('scan');
-
-    if (Capacitor.isNativePlatform()) {
-      const perm = await SwasthyaOcr.requestCameraAccess();
-      setCameraPermission(perm.camera);
-      if (perm.camera === 'granted') {
-        setShowSamplePicker(false);
-        try {
-          await SwasthyaOcr.startCameraPreview({ guideNormalizedY });
-          setCameraLive(true);
-          await speakAndCaption(s.alignGuideHint);
-          return;
-        } catch {
-          setCameraLive(false);
-          setShowSamplePicker(true);
-        }
-      } else {
-        setCameraLive(false);
-        setShowSamplePicker(true);
-        await speakAndCaption(s.cameraDeniedInfo);
-        return;
-      }
-    } else {
-      // Browser/desktop fallback: offer sample documents immediately
-      setCameraPermission('denied');
-      setShowSamplePicker(true);
-      await speakAndCaption(s.alignGuideHint);
+    await stopLiveCamera();
+    if (generation !== scanGeneration.current) return;
+    if (fromGallery) {
+      setCaption(galleryCopy[languageRef.current][0]);
+      return;
     }
-  }, [guideNormalizedY, s.alignGuideHint, s.cameraDeniedInfo, speakAndCaption]);
+    if (!Capacitor.isNativePlatform()) {
+      setCameraPhase('idle');
+      setShowSamplePicker(true);
+      return;
+    }
+    let failure = ui.cameraError;
+    try {
+      const perm = await SwasthyaOcr.requestCameraAccess();
+      if (generation !== scanGeneration.current) return;
+      setCameraPermission(perm.camera);
+      if (perm.camera !== 'granted') {
+        failure = s.cameraDeniedInfo;
+        throw new Error('Camera permission');
+      }
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (generation !== scanGeneration.current) return;
+      const bounds = getCameraBounds();
+      if (!bounds) throw new Error('Camera viewport');
+      await SwasthyaOcr.startCameraPreview(bounds);
+      if (generation !== scanGeneration.current) return;
+      setCameraLive(true);
+      setCameraPhase('idle');
+      void speakAndCaption(ui.align);
+    } catch {
+      if (generation !== scanGeneration.current) return;
+      await stopLiveCamera();
+      if (generation !== scanGeneration.current) return;
+      setCameraPhase('failed');
+      void speakAndCaption(failure);
+    }
+  }, [cancelExplanation, documentKind, getCameraBounds, s.cameraDeniedInfo, speakAndCaption, stopLiveCamera, ui]);
 
   const applyCaptureOutcome = useCallback(
-    async (capture: NativeOcrCaptureResult, targetGuideY: number) => {
+    async (capture: NativeOcrCaptureResult, targetGuideY: number, generation = scanGeneration.current) => {
       await stopLiveCamera();
+      if (generation !== scanGeneration.current) return;
       setFrozenCapture(capture);
+      setCameraPhase('idle');
 
-      const resolution: ScanResolution = resolveIntendedRow(capture, targetGuideY);
+      const resolution: ScanResolution = resolveIntendedRow(capture, targetGuideY, documentKind);
       setAllRows(resolution.allRows);
 
       if (resolution.status === 'matched_single') {
@@ -343,28 +403,28 @@ export function App() {
       }
 
       if (resolution.status === 'unclear_glare_or_decimal') {
-        setSelectedRow(resolution.suspectRow ?? null);
+        setSelectedRow(null);
         await speakAndCaption(s.glareHiddenDigit(resolution.affectedLabel));
         return;
       }
 
       if (resolution.status === 'unmatched_value') {
-        setSelectedRow(resolution.suspectRow);
+        setSelectedRow(null);
         await speakAndCaption(s.unmatchedValuePrompt(resolution.orphanValue));
         return;
       }
 
       if (resolution.status === 'unreadable_handwriting') {
         setSelectedRow(null);
-        await speakAndCaption(s.printedCopyPrompt);
+        await speakAndCaption(documentKind === 'prescription' ? ui.unclearRx : s.printedCopyPrompt);
         return;
       }
 
       setSelectedRow(null);
-      await speakAndCaption(s.unclearRowPrompt);
+      await speakAndCaption(documentKind === 'prescription' ? ui.unclearRx : ui.cameraError);
     },
     [
-      language,
+      language, documentKind, ui,
       s.glareHiddenDigit,
       s.printedCopyPrompt,
       s.unclearRowPrompt,
@@ -376,25 +436,76 @@ export function App() {
     ]
   );
 
-  // Capture live rear-camera frame and run bundled ML Kit Text Recognition v2
   const handleCaptureLiveFrame = useCallback(async () => {
-    await speechController.interruptPlayback();
-    if (Capacitor.isNativePlatform() && cameraLive) {
-      try {
-        const capture = await SwasthyaOcr.captureFrameAndRecognize({ guideNormalizedY });
-        await applyCaptureOutcome(capture, guideNormalizedY);
-        return;
-      } catch {
-        setShowSamplePicker(true);
-      }
+    if (!cameraLive || capturing.current) return;
+    capturing.current = true;
+    const generation = scanGeneration.current;
+    cancelExplanation();
+    setCameraPhase('scanning');
+    try {
+      const capture = await SwasthyaOcr.captureFrameAndRecognize({ guideNormalizedY });
+      if (generation === scanGeneration.current) await applyCaptureOutcome(capture, guideNormalizedY, generation);
+    } catch {
+      if (generation !== scanGeneration.current) return;
+      await stopLiveCamera();
+      if (generation !== scanGeneration.current) return;
+      setCameraPhase('failed');
+      await speakAndCaption(ui.cameraError);
+    } finally {
+      capturing.current = false;
     }
-    setShowSamplePicker(true);
-  }, [applyCaptureOutcome, cameraLive, guideNormalizedY]);
+  }, [applyCaptureOutcome, cameraLive, cancelExplanation, guideNormalizedY, speakAndCaption, stopLiveCamera, ui.cameraError]);
+
+  const importGalleryPhoto = async (file: File) => {
+    const generation = ++scanGeneration.current;
+    cancelExplanation();
+    setCameraPhase('scanning');
+    setShowSamplePicker(false);
+    setSampleMode(false);
+    setHandwritingConsent(false);
+    setFrozenCapture(null);
+    setSelectedRow(null);
+    setAllRows([]);
+    setGalleryRows(null);
+    setGallerySkipped(false);
+    setAmbiguousPair(null);
+    setPendingBelowRow(null);
+    setTranslatedLine('');
+    setTermExplanation('');
+    setExplainFailed(false);
+    await stopLiveCamera();
+    try {
+      const base64Png = await prepareGalleryPhoto(file);
+      if (generation !== scanGeneration.current) return;
+      const capture = await SwasthyaOcr.recognizeBase64Image({ base64Png, guideNormalizedY: 0.5 });
+      if (generation !== scanGeneration.current) return;
+      const result = readGalleryDocument(capture, documentKind);
+      setFrozenCapture(capture);
+      setGalleryRows(result.readable);
+      setGallerySkipped(result.skipped > 0 || !result.readable.length);
+      setAllRows(result.readable);
+      setCameraPhase('idle');
+      const activeLanguage = languageRef.current;
+      if (result.readable[0]) {
+        await translateVerifyAndSpeakRow(result.readable[0], activeLanguage);
+      } else {
+        await speakAndCaption(documentKind === 'prescription'
+          ? journeyCopy[activeLanguage].unclearRx : galleryCopy[activeLanguage][3], activeLanguage);
+      }
+    } catch {
+      if (generation !== scanGeneration.current) return;
+      setCameraPhase('failed');
+      await speakAndCaption(galleryCopy[languageRef.current][3], languageRef.current);
+    }
+  };
 
   // Run bundled on-device ML Kit OCR on one of the sample clinical sheets
   const handleScanSampleFixture = useCallback(
     async (fixtureId: SampleFixtureId, customGuideY?: number) => {
       await speechController.interruptPlayback();
+      const generation = ++scanGeneration.current;
+      setSampleMode(true);
+      setCameraPhase('scanning');
       const targetY =
         customGuideY ??
         SAMPLE_FIXTURES.find((f) => f.id === fixtureId)?.defaultGuideY ??
@@ -408,7 +519,7 @@ export function App() {
           base64Png: rendered.base64Png,
           guideNormalizedY: targetY,
         });
-        await applyCaptureOutcome(nativeCapture, targetY);
+        if (generation === scanGeneration.current) await applyCaptureOutcome(nativeCapture, targetY, generation);
         return;
       }
 
@@ -535,11 +646,42 @@ export function App() {
           guideGlareRatio: fixtureId === 'obscured_decimal_lab' ? 0.28 : 0.01,
           guideInkStrokeRatio: fixtureId === 'unreadable_handwriting' ? 0.09 : 0.03,
         },
-        targetY
+        targetY, generation
       );
     },
     [applyCaptureOutcome, guideNormalizedY]
   );
+
+  const runHandwritingDemo = async () => {
+    const generation = ++scanGeneration.current;
+    cancelExplanation();
+    setHandwritingConsent(false);
+    setSampleMode(true);
+    setCameraPhase('scanning');
+    await stopLiveCamera();
+    if (generation !== scanGeneration.current) return;
+    const sample = renderSampleFixtureToPngDataUrl('unreadable_handwriting');
+    setFrozenCapture({
+      frozenFrameDataUrl: sample.dataUrl, imageWidth: sample.width, imageHeight: sample.height,
+      viewportWidth: sample.width, viewportHeight: sample.height, rotationDegrees: 0,
+      lines: [], guideGlareRatio: 0, guideInkStrokeRatio: 0,
+    });
+    let recognized = false;
+    try {
+      const response = await fetch(`${getEffectiveBackendUrl()}/api/handwriting`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fixture: 'unreadable_demo', consent: true }),
+        signal: AbortSignal.timeout(15000),
+      });
+      recognized = response.ok && (await response.json()).status === 'unreadable';
+    } catch {
+      // Keep the sample visible when the service is offline or unavailable.
+    }
+    if (generation !== scanGeneration.current) return;
+    setCameraPhase('idle');
+    await speakAndCaption(recognized ? ui.unclearRx : handwritingUnavailable);
+  };
 
   // Row follow-up actions: "Just my number", "The line below", "What does that test measure?"
   const handleJustMyNumber = useCallback(async () => {
@@ -557,7 +699,7 @@ export function App() {
   const handleLineBelow = useCallback(async () => {
     if (!selectedRow || allRows.length === 0) return;
     await speechController.interruptPlayback();
-    const contentRows = allRows.filter((r) => r.kind !== 'header');
+    const contentRows = allRows.filter((r) => r.kind === documentKind);
     const curIdx = contentRows.findIndex((r) => r.id === selectedRow.id);
     const nextRow =
       curIdx >= 0 && curIdx + 1 < contentRows.length ? contentRows[curIdx + 1] : null;
@@ -570,7 +712,7 @@ export function App() {
     if (rowAbortRef.current) rowAbortRef.current.abort();
     setPendingBelowRow(nextRow);
     await speakAndCaption(s.thisOne);
-  }, [allRows, s.thisOne, s.unclearRowPrompt, selectedRow, speakAndCaption]);
+  }, [allRows, documentKind, s.thisOne, s.unclearRowPrompt, selectedRow, speakAndCaption]);
 
   const handleConfirmDisambiguatedRow = useCallback(
     async (chosen: ReconstructedRow) => {
@@ -585,19 +727,25 @@ export function App() {
       } else if (checked.status === 'unclear_glare_or_decimal') {
         setAmbiguousPair(null);
         setPendingBelowRow(null);
-        setSelectedRow(chosen);
+        setSelectedRow(null);
         await speakAndCaption(s.glareHiddenDigit(checked.affectedLabel));
       } else if (checked.status === 'unmatched_value') {
         setAmbiguousPair(null);
         setPendingBelowRow(null);
-        setSelectedRow(chosen);
+        setSelectedRow(null);
         await speakAndCaption(s.unmatchedValuePrompt(checked.orphanValue));
+      } else if (checked.status === 'unreadable_handwriting') {
+        setAmbiguousPair(null);
+        setPendingBelowRow(null);
+        setSelectedRow(null);
+        await speakAndCaption(ui.unclearRx);
       }
     },
     [
       allRows,
       frozenCapture,
       language,
+      ui.unclearRx,
       s.glareHiddenDigit,
       s.unmatchedValuePrompt,
       speakAndCaption,
@@ -605,18 +753,24 @@ export function App() {
     ]
   );
 
-  const handleExplainTerm = useCallback(async () => {
-    if (!selectedRow) return;
+  const handleExplainTerm = useCallback(async (row = selectedRow) => {
+    if (!row) return;
     await speechController.interruptPlayback();
 
     const myEpoch = ++rowEpochRef.current;
     if (rowAbortRef.current) rowAbortRef.current.abort();
     const abort = new AbortController();
     rowAbortRef.current = abort;
-    activeRowIdRef.current = selectedRow.id;
+    activeRowIdRef.current = row.id;
+    setSelectedRow(row);
+    setPendingBelowRow(null);
+    setTranslatedLine(formatStructuredRowLocally(row, language));
+    setTermExplanation('');
+    setExplainFailed(false);
+    setExplaining(true);
 
-    const term = selectedRow.medicalTerm || selectedRow.label;
-    const contextKind = selectedRow.kind === 'prescription' ? 'medicine' : 'lab_test';
+    const term = row.medicalTerm || row.label;
+    const contextKind = row.kind === 'prescription' ? 'medicine' : 'lab_test';
 
     const res = await explainTermGeminiApi({
       term,
@@ -626,10 +780,11 @@ export function App() {
     });
 
     // Stale-reply check: ignore late explanation if row or epoch changed!
-    if (myEpoch !== rowEpochRef.current || activeRowIdRef.current !== selectedRow.id) {
+    if (myEpoch !== rowEpochRef.current || activeRowIdRef.current !== row.id) {
       return;
     }
 
+    setExplaining(false);
     if (res.ok && res.explanation) {
       setExplainFailed(false);
       setTermExplanation(res.explanation);
@@ -642,12 +797,27 @@ export function App() {
     }
   }, [language, s.explainUnavailable, selectedRow, speakAndCaption]);
 
+  const releaseDocument = useCallback(() => {
+    ++scanGeneration.current;
+    cancelExplanation();
+    setFrozenCapture(null);
+    setGalleryRows(null);
+    setAllRows([]);
+    setSelectedRow(null);
+    setAmbiguousPair(null);
+    setPendingBelowRow(null);
+    setTranslatedLine('');
+    setTermExplanation('');
+    setTypedInput('');
+  }, [cancelExplanation]);
+
   // Journey 2: Record, correct, and confirm measurement
   const enterMeasurementJourney = useCallback(
     async (initialUtterance?: string) => {
+      releaseDocument();
       await stopLiveCamera();
-      await speechController.interruptPlayback();
       setScreen('measure');
+      setSavedReading(false);
       const freshDraft = createEmptyDraft();
       setDraft(freshDraft);
       setOfferFallbackControls(false);
@@ -667,7 +837,7 @@ export function App() {
         await speakAndCaption(s.askMeasurementStart);
       }
     },
-    [language, s.askMeasurementStart, speakAndCaption, stopLiveCamera]
+    [language, releaseDocument, s.askMeasurementStart, speakAndCaption, stopLiveCamera]
   );
 
   const processMeasurementInput = useCallback(
@@ -697,6 +867,9 @@ export function App() {
         await saveConfirmedDraftToIndexedDb(outcome.draft);
         const items = await listSavedMeasurements();
         setHistoryItems(items);
+        setDraft(null);
+        setSavedReading(true);
+        setScreen('history');
         await speakAndCaption(s.saved);
         return;
       }
@@ -709,28 +882,44 @@ export function App() {
   );
 
   const enterHistoryScreen = useCallback(async () => {
+    releaseDocument();
     await stopLiveCamera();
-    await speechController.interruptPlayback();
     const items = await listSavedMeasurements();
     setHistoryItems(items);
     setPendingDeleteId(null);
     setScreen('history');
-  }, [stopLiveCamera]);
+  }, [releaseDocument, stopLiveCamera]);
 
   // Unified handler for BOTH spoken transcripts and typed requests!
   const handleUnifiedUserUtterance = useCallback(
     async (rawText: string) => {
       const cmd = classifyUtteranceCommand(rawText, screen);
+      const namedRow = screen === 'scan' && galleryRows ? findQuestionRow(rawText, galleryRows) : undefined;
+      const galleryReading = namedRow ?? selectedRow;
+      if (screen === 'scan' && galleryRows && galleryReading &&
+        ['repeat_row', 'just_my_number', 'unrecognized'].includes(cmd.type) &&
+        /\b(?:repeat|value|range|number|reading|result)\b/i.test(rawText) &&
+        !/\b(?:meaning|normal|high|low|why|explain|means?|good|bad|should)\b/i.test(rawText)) {
+        cancelExplanation();
+        setSelectedRow(galleryReading);
+        setPendingBelowRow(null);
+        setTermExplanation('');
+        setExplainFailed(false);
+        const reading = formatStructuredRowLocally(galleryReading, language);
+        setTranslatedLine(reading);
+        await speakAndCaption(reading);
+        return;
+      }
 
       switch (cmd.type) {
         case 'switch_language':
           await handleSelectLanguage(cmd.lang);
           return;
         case 'stop_playback':
-          await speechController.interruptPlayback();
+          cancelExplanation();
           return;
         case 'go_scan':
-          await enterScanJourney();
+          await enterScanJourney(cmd.kind ?? 'lab');
           return;
         case 'go_measure':
           await enterMeasurementJourney(cmd.initialUtterance);
@@ -754,7 +943,7 @@ export function App() {
           await handleLineBelow();
           return;
         case 'explain_term':
-          await handleExplainTerm();
+          await handleExplainTerm(namedRow ?? selectedRow);
           return;
         case 'repeat_row':
           if (selectedRow) await translateVerifyAndSpeakRow(selectedRow, language);
@@ -781,15 +970,19 @@ export function App() {
             await speakAndCaption(STRINGS['en-IN'].chooseLanguageHint, 'en-IN');
           } else if (screen === 'measure') {
             await processMeasurementInput(cmd.utterance);
+          } else if (screen === 'scan' && galleryRows?.length) {
+            await handleExplainTerm(namedRow ?? selectedRow);
           }
           return;
       }
     },
     [
       ambiguousPair,
+      cancelExplanation,
       enterHistoryScreen,
       enterMeasurementJourney,
       enterScanJourney,
+      galleryRows,
       handleCaptureLiveFrame,
       handleConfirmDisambiguatedRow,
       handleExplainTerm,
@@ -831,6 +1024,7 @@ export function App() {
       }
     }
 
+    cancelExplanation();
     const res = await speechController.startRecording();
     if (res.started) {
       setIsRecording(true);
@@ -838,7 +1032,7 @@ export function App() {
       setMicPermission('denied');
       setCaption(s.micDeniedInfo);
     }
-  }, [handleUnifiedUserUtterance, isRecording, language, processMeasurementInput, s.micDeniedInfo, screen]);
+  }, [cancelExplanation, handleUnifiedUserUtterance, isRecording, language, processMeasurementInput, s.micDeniedInfo, screen]);
 
   const handlePressHoldStart = useCallback(async () => {
     if (holdRecordingActive || isRecording) return;
@@ -877,21 +1071,34 @@ export function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell screen-${screen}`}>
+      {Capacitor.isNativePlatform() && <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(event) => {
+          const photo = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (photo) void importGalleryPhoto(photo);
+        }}
+      />}
       {/* Top Navigation & Immediate Stop / Language Switcher */}
       <header className="top-bar">
         <div
           style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
           onClick={() => {
             if (screen !== 'onboarding') {
+              releaseDocument();
               void stopLiveCamera();
-              void speechController.interruptPlayback();
+              setCaption(ui.home);
               setScreen('home');
             }
           }}
           role="button"
           aria-label="Home"
         >
+          {screen === 'home' || screen === 'onboarding' ? <HeartPulse size={25} /> : <ArrowLeft size={21} />}
           <h1 className="brand-title">SwasthyaSaathi AI</h1>
         </div>
 
@@ -901,7 +1108,7 @@ export function App() {
               type="button"
               id="btn-stop-playback"
               className="pill-btn stop-btn"
-              onClick={() => void speechController.interruptPlayback()}
+              onClick={cancelExplanation}
             >
               <Square size={14} style={{ display: 'inline', marginRight: 4 }} />
               {s.stopSpeaking}
@@ -1026,7 +1233,7 @@ export function App() {
       {/* Spoken + Captioned Assistant Card */}
       <section className="caption-card" aria-live="polite">
         <p id="assistant-caption" className="caption-text">
-          {caption}
+          {isRecording ? ui.listening : cameraPhase === 'scanning' && screen === 'scan' ? ui.scanning : caption}
         </p>
       </section>
 
@@ -1053,48 +1260,46 @@ export function App() {
                   key={lang.code}
                   type="button"
                   id={`lang-choice-${lang.code}`}
-                  className="lang-btn"
-                  onClick={() => void handleSelectLanguage(lang.code)}
+                  className={`lang-btn ${onboardingChoice === lang.code ? 'active' : ''}`}
+                  aria-pressed={onboardingChoice === lang.code}
+                  onClick={() => setOnboardingChoice(lang.code)}
                 >
                   <span className="lang-native">{lang.nativeName}</span>
                   <span className="lang-eng">{lang.englishName}</span>
                 </button>
               ))}
             </div>
+            <button className="choice-btn filled" onClick={() => void handleSelectLanguage(onboardingChoice)}>{journeyCopy[onboardingChoice].continue}</button>
           </>
         )}
 
         {/* 2. Home Screen: Large Read document, Record measurement, History controls */}
         {screen === 'home' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 6 }}>
-            <button
-              type="button"
-              id="btn-home-read-document"
-              className="jumbo-btn jumbo-primary"
-              onClick={() => void enterScanJourney()}
-            >
-              <FileText size={30} />
-              <span>{s.readDocument}</span>
+          <div className="home-actions">
+            <h2 className="journey-title">{ui.home}</h2>
+            <button id="btn-home-scan-lab" className="journey-action" onClick={() => void enterScanJourney('lab')}>
+              <FlaskConical size={33} /><span>{ui.scanLab}</span><ChevronRight size={23} />
             </button>
-
-            <button
-              type="button"
-              id="btn-home-record-measurement"
-              className="jumbo-btn jumbo-secondary"
-              onClick={() => void enterMeasurementJourney()}
-            >
-              <Activity size={30} />
-              <span>{s.recordMeasurement}</span>
+            <button id="btn-home-scan-prescription" className="journey-action" onClick={() => void enterScanJourney('prescription')}>
+              <FileText size={33} /><span>{ui.scanRx}</span><ChevronRight size={23} />
             </button>
-
-            <button
-              type="button"
-              id="btn-home-history"
-              className="jumbo-btn jumbo-neutral"
-              onClick={() => void enterHistoryScreen()}
-            >
-              <HistoryIcon size={30} />
-              <span>{s.history}</span>
+            <button id="btn-home-record-measurement" className="journey-action" onClick={() => void enterMeasurementJourney()}>
+              <Mic size={33} /><span>{ui.record}</span><ChevronRight size={23} />
+            </button>
+            {Capacitor.isNativePlatform() && <button className="choice-btn gallery-pick"
+              aria-expanded={showGalleryChooser} onClick={() => setShowGalleryChooser((shown) => !shown)}>
+              <ImagePlus size={20} /> {gallery[0]}
+            </button>}
+            {showGalleryChooser && <div className="action-grid-2">
+              {(['lab', 'prescription'] as const).map((kind) => (
+                <button key={kind} className="choice-btn" onClick={() => {
+                  void enterScanJourney(kind, true);
+                  galleryInputRef.current?.click();
+                }}>{kind === 'lab' ? ui.lab : ui.rx}</button>
+              ))}
+            </div>}
+            <button id="btn-home-history" className="history-link" onClick={() => void enterHistoryScreen()}>
+              <HistoryIcon size={19} />{s.history}
             </button>
           </div>
         )}
@@ -1102,7 +1307,12 @@ export function App() {
         {/* 3. Journey 1: Read the Intended Printed Line */}
         {screen === 'scan' && (
           <>
+            <h2 className="journey-title">{documentKind === 'lab' ? ui.lab : ui.rx}</h2>
+            {sampleMode && <strong className="sample-label">{ui.sample}</strong>}
+            {galleryRows !== null && <strong className="sample-label">{gallery[1]}</strong>}
             <div
+              ref={viewportRef}
+              hidden={!previewVisible && !frozenCapture}
               id="scan-viewport"
               className={`camera-viewport ${!frozenCapture ? 'live-preview' : ''}`}
               style={
@@ -1138,7 +1348,7 @@ export function App() {
                     textShadow: '0 1px 4px rgba(0,0,0,0.8)',
                   }}
                 >
-                  {cameraPermission === 'denied' ? s.cameraDeniedInfo : s.alignGuideHint}
+                  {cameraPhase === 'opening' ? ui.opening : ui.align}
                 </div>
               )}
 
@@ -1148,18 +1358,6 @@ export function App() {
                   className="guide-band"
                   style={{ top: `${guideNormalizedY * 100}%` }}
                 >
-                  <span
-                    style={{
-                      background: '#facc15',
-                      color: '#0f172a',
-                      fontSize: '0.75rem',
-                      fontWeight: 800,
-                      padding: '2px 6px',
-                      borderRadius: 4,
-                    }}
-                  >
-                    GUIDE
-                  </span>
                 </div>
               )}
 
@@ -1226,10 +1424,11 @@ export function App() {
                     type="button"
                     id="btn-capture-line"
                     className="jumbo-btn jumbo-primary"
+                    disabled={cameraPhase === 'scanning'}
                     onClick={() => void handleCaptureLiveFrame()}
                   >
                     <Camera size={26} />
-                    <span>{s.readThisLine}</span>
+                    <span>{cameraPhase === 'scanning' ? ui.scanning : ui.scan}</span>
                   </button>
                 )}
 
@@ -1237,19 +1436,50 @@ export function App() {
                   type="button"
                   id="btn-toggle-samples"
                   className="choice-btn"
-                  onClick={() => setShowSamplePicker((v) => !v)}
+                  onClick={() => {
+                    ++scanGeneration.current;
+                    void stopLiveCamera();
+                    setCameraPhase('idle');
+                    setShowSamplePicker(true);
+                  }}
                 >
-                  {s.useSampleDocument}
+                  {ui.trySample}
                 </button>
               </div>
             )}
 
+            {Capacitor.isNativePlatform() && (
+              <button
+                id="btn-import-gallery"
+                className="choice-btn gallery-pick"
+                disabled={cameraPhase === 'scanning'}
+                onClick={() => galleryInputRef.current?.click()}
+              >
+                <ImagePlus size={20} /> {gallery[0]}
+              </button>
+            )}
+
+            {gallerySkipped && <p className="card-panel" role="status">{gallery[3]}</p>}
+
+            {cameraPhase === 'failed' && cameraPermission === 'denied' && Capacitor.isNativePlatform() && (
+              <button className="choice-btn" onClick={() => void SwasthyaOcr.openAppSettings()}>{ui.settings}</button>
+            )}
+            {documentKind === 'prescription' && !selectedRow && cameraPhase !== 'scanning' && (
+              <div className="card-panel">
+                <button className="choice-btn" onClick={() => setHandwritingConsent(true)}>{tryHandwriting}</button>
+                {handwritingConsent && <>
+                  <p>{shareSample}</p>
+                  <button className="choice-btn filled" onClick={() => void runHandwritingDemo()}>{ui.continue}</button>
+                  <button className="choice-btn" onClick={() => setHandwritingConsent(false)}>{s.noCancel}</button>
+                </>}
+              </div>
+            )}
             {/* Sample / Printable Clinical Test Sheets (Camera-denied fallback & deterministic verification) */}
-            {(showSamplePicker || cameraPermission === 'denied') && !frozenCapture && (
+            {showSamplePicker && !frozenCapture && (
               <div className="card-panel">
                 <div style={{ fontWeight: 800, marginBottom: 8 }}>{s.useSampleDocument}</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {SAMPLE_FIXTURES.map((fx) => (
+                  {SAMPLE_FIXTURES.filter((fx) => documentKind === 'lab' ? fx.id.includes('lab') : !fx.id.includes('lab')).map((fx) => (
                     <button
                       key={fx.id}
                       type="button"
@@ -1264,7 +1494,7 @@ export function App() {
                       </div>
                     </button>
                   ))}
-                  <button
+                  {documentKind === 'lab' && <button
                     type="button"
                     id="btn-sample-two-row-ambiguous"
                     className="choice-btn"
@@ -1275,7 +1505,7 @@ export function App() {
                     <div style={{ fontSize: '0.8rem', fontWeight: 500, color: '#475569' }}>
                       Triggers “Upper or lower?” two-row disambiguation
                     </div>
-                  </button>
+                  </button>}
                 </div>
               </div>
             )}
@@ -1337,9 +1567,12 @@ export function App() {
             {/* Selected Row Details & Follow-up Actions */}
             {selectedRow && !ambiguousPair && (
               <div className="card-panel">
-                <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#475569' }}>
-                  Matched Printed Row:
-                </div>
+                <strong>{documentKind === 'prescription' ? ui.printed : selectedRow.label}</strong>
+                {selectedRow.value && <div className="result-value">{selectedRow.value} {selectedRow.unit}</div>}
+                {selectedRow.range && <div>{ui.range} {selectedRow.range}</div>}
+                {(explaining || isSpeaking) && <div className="speaking-panel" role="status">
+                  <Activity size={23} />{documentKind === 'lab' ? ui.explainingLab : ui.explainingRx}
+                </div>}
                 <div id="matched-source-row" className="source-row-box">
                   {selectedRow.rawText}
                 </div>
@@ -1388,6 +1621,11 @@ export function App() {
                 )}
 
                 <div className="action-grid-2" style={{ marginTop: 12 }}>
+                  <button className="choice-btn filled" onClick={cancelExplanation}><Pause size={16} /> {ui.pause}</button>
+                  <button className="choice-btn" onClick={() => {
+                    cancelExplanation();
+                    inputRef.current?.focus();
+                  }}><MessageCircle size={16} /> {ui.ask}</button>
                   <button
                     type="button"
                     id="btn-just-my-number"
@@ -1410,7 +1648,7 @@ export function App() {
                     className="choice-btn"
                     onClick={() => void handleExplainTerm()}
                   >
-                    {s.whatDoesItMeasure}
+                    {explainFailed ? ui.retry : s.whatDoesItMeasure}
                   </button>
                   <button
                     type="button"
@@ -1425,7 +1663,24 @@ export function App() {
               </div>
             )}
 
-            {frozenCapture && (
+            {galleryRows && galleryRows.length > 1 && (
+              <section className="card-panel">
+                <h3>{gallery[2]}</h3>
+                <div className="gallery-rows">
+                  {galleryRows.map((row) => (
+                    <button key={row.id} className="choice-btn gallery-row"
+                      aria-pressed={selectedRow?.id === row.id}
+                      onClick={() => void translateVerifyAndSpeakRow(row, language)}>
+                      <strong>{row.medicalTerm || row.label}</strong>
+                      {row.value && <span>{row.value} {row.unit}</span>}
+                      {row.range && <small>{ui.range} {row.range}</small>}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {(frozenCapture || cameraPhase === 'failed' || showSamplePicker || (!previewVisible && cameraPhase === 'idle')) && (
               <button
                 type="button"
                 id="btn-rescan"
@@ -1441,9 +1696,11 @@ export function App() {
 
         {/* 4. Journey 2: Record, Correct, and Confirm Home Measurement */}
         {screen === 'measure' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="measurement-flow">
+            <h2 className="journey-title">{draft?.readyToConfirm ? ui.confirm : ui.record}</h2>
+            {!draft?.readyToConfirm && <button className={`mic-fab measure-mic ${isRecording ? 'recording' : ''}`} aria-label={s.askMeasurementStart} onClick={() => void handleToggleMic()}><Mic size={42} /></button>}
             {/* Quick Measurement Type Chips */}
-            <div className="action-grid-2">
+            {!draft?.readyToConfirm && <div className="measure-types">
               {(['bp', 'pulse', 'temperature', 'glucose'] as const).map((mType) => (
                 <button
                   key={mType}
@@ -1452,25 +1709,20 @@ export function App() {
                   className={`choice-btn ${draft?.type === mType ? 'filled' : ''}`}
                   onClick={() => void processMeasurementInput(mType)}
                 >
-                  {s.measurementNames[mType]}
+                  {s.measurementNames[mType]} <ChevronRight size={18} />
                 </button>
               ))}
-            </div>
+            </div>}
 
             {/* In-Memory Draft Card */}
             {draft && draft.type && (
               <div className="card-panel" id="measurement-draft-card">
-                <div style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 700 }}>
-                  Draft #{draft.version} ({s.measurementNames[draft.type]})
+                <strong>{s.measurementNames[draft.type]}</strong>
+                <div id="draft-value-summary" className="result-value">
+                  {draft.type === 'bp' ? `${draft.systolic ?? '—'}/${draft.diastolic ?? '—'}` : draft.value ?? '—'}
                 </div>
-                <div
-                  id="draft-value-summary"
-                  style={{ fontSize: '1.45rem', fontWeight: 800, margin: '6px 0' }}
-                >
-                  {draft.type === 'bp'
-                    ? `${draft.systolic ?? '—'} / ${draft.diastolic ?? '—'} ${draft.unit || 'mmHg'}`
-                    : `${draft.value ?? '—'} ${draft.unit || '?'}`}
-                </div>
+                <strong>{draft.unit}</strong>
+                <time dateTime={draft.measuredAtIso}>{new Date(draft.measuredAtIso).toLocaleString(language)}</time>
 
                 {/* Unit Disambiguation Buttons when Temperature or Glucose lacks unit */}
                 {draft.missingField === 'temp_unit' && (
@@ -1526,8 +1778,9 @@ export function App() {
                     onClick={() => void processMeasurementInput('yes', draft.version)}
                   >
                     <Check size={18} style={{ display: 'inline', marginRight: 5 }} />
-                    {s.yesConfirm}
+                    {ui.save}
                   </button>
+                  {draft.readyToConfirm && <button className="choice-btn" onClick={() => inputRef.current?.focus()}>{ui.correct}</button>}
                   <button
                     type="button"
                     id="btn-cancel-measurement"
@@ -1610,6 +1863,7 @@ export function App() {
             <h2 style={{ margin: '4px 0', fontSize: '1.2rem' }}>
               {s.history} ({historyItems.length})
             </h2>
+            {savedReading && <p className="saved-reading" role="status"><Check size={19} /> {s.saved}</p>}
             {historyItems.length === 0 ? (
               <div className="card-panel" id="history-empty-state">
                 {s.emptyHistory}
@@ -1620,7 +1874,7 @@ export function App() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <strong>{s.measurementNames[item.type]}</strong>
                     <span style={{ fontSize: '0.82rem', color: '#475569' }}>
-                      {new Date(item.measuredAtIso).toLocaleString()}
+                      {new Date(item.measuredAtIso).toLocaleString(language)}
                     </span>
                   </div>
                   <div
@@ -1698,6 +1952,7 @@ export function App() {
             <Mic size={24} />
           </button>
           <input
+            ref={inputRef}
             id="input-unified-utterance"
             type="text"
             className="text-entry"

@@ -234,7 +234,8 @@ function parseRowSemantics(
     };
   }
 
-  if (PRESCRIPTION_CUE_REGEX.test(joined) && !RANGE_TOKEN_REGEX.test(columns[columns.length - 1] || '')) {
+  if (PRESCRIPTION_CUE_REGEX.test(joined.replace(/\b(?:mg|g|mmol)\s*\/\s*d?l\b/gi, '')) &&
+    !RANGE_TOKEN_REGEX.test(columns[columns.length - 1] || '')) {
     const medMatch = joined.match(
       /^(?:Tab\.?|Tablet|Cap\.?|Capsule|Syp\.?|Syrup|Inj\.?)?\s*([A-Za-z][A-Za-z0-9-]{2,})/i
     );
@@ -386,7 +387,8 @@ function parseRowSemantics(
  */
 export function resolveIntendedRow(
   capture: NativeOcrCaptureResult,
-  guideNormalizedY: number
+  guideNormalizedY: number,
+  documentKind?: 'lab' | 'prescription'
 ): ScanResolution {
   const allRows = reconstructRowsFromCapture(capture);
   const contentRows = allRows.filter((r) => r.kind !== 'header');
@@ -405,7 +407,9 @@ export function resolveIntendedRow(
     return { status: 'unreadable_handwriting', allRows };
   }
 
-  const candidatePool = contentRows.length > 0 ? contentRows : allRows;
+  const candidatePool = documentKind
+    ? contentRows.filter((row) => row.kind === documentKind)
+    : contentRows.length > 0 ? contentRows : allRows;
   if (candidatePool.length === 0) {
     return { status: 'no_clear_line', allRows };
   }
@@ -486,6 +490,9 @@ export function validateSingleSelectedRow(
   guideGlareRatio: number,
   allRows: ReconstructedRow[]
 ): ScanResolution {
+  if (row.kind === 'prescription' && !isReadablePrescription(row)) {
+    return { status: 'unreadable_handwriting', allRows };
+  }
   if (row.hasMissingLabel && row.value) {
     return {
       status: 'unmatched_value',
@@ -530,6 +537,18 @@ export function validateSingleSelectedRow(
     row,
     allRows,
   };
+}
+
+function isReadablePrescription(row: ReconstructedRow): boolean {
+  const text = row.rawText;
+  const hasStrength = /\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu)\b/i.test(text);
+  const hasDose = /\b\d+(?:\.\d+)?\s*(?:tablets?|capsules?|drops?|ml|units?)\b/i.test(
+    text.replace(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu)\b/i, '')
+  );
+  const hasTiming = /\b(?:once|twice|thrice)\s+(?:a day|daily)\b|\b(?:every|in the)\s+(?:morning|evening|night)\b/i.test(text);
+  return Boolean(row.medicalTerm && hasStrength && hasDose && hasTiming &&
+    row.minConfidence >= 0.65 && !/[?*�]/.test(text) && !row.hasBrokenDecimal &&
+    row.rect.left > 0.01 && row.rect.right < 0.99);
 }
 
 function median(values: number[]): number {
