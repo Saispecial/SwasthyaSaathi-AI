@@ -3,9 +3,16 @@ package in.swasthyasaathi.ai;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
+import android.content.Intent;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.util.Base64;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
@@ -14,6 +21,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +36,89 @@ public class NativeMicrophonePlugin extends Plugin {
     private static final int MAX_SAMPLES = RATE * 15;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Session current;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private SpeechRecognizer recognizer;
+    private PluginCall recognitionCall;
+    private final Runnable recognitionTimeout = () -> finishRecognition(null, "ANDROID_STT_TIMEOUT");
+
+    @PluginMethod
+    public void recognitionAvailable(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("available", SpeechRecognizer.isRecognitionAvailable(getContext()));
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void recognize(PluginCall call) {
+        main.post(() -> {
+            if (recognitionCall != null) {
+                call.reject("ANDROID_STT_BUSY", "ANDROID_STT_BUSY");
+                return;
+            }
+            recognitionCall = call;
+            try {
+                recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                recognizer.setRecognitionListener(new RecognitionListener() {
+                    @Override public void onReadyForSpeech(Bundle params) {}
+                    @Override public void onBeginningOfSpeech() {}
+                    @Override public void onRmsChanged(float rms) {}
+                    @Override public void onBufferReceived(byte[] buffer) {}
+                    @Override public void onEndOfSpeech() {}
+                    @Override public void onPartialResults(Bundle results) {}
+                    @Override public void onEvent(int type, Bundle params) {}
+                    @Override public void onResults(Bundle bundle) {
+                        if (recognitionCall != call) return;
+                        ArrayList<String> results = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                        String text = results == null || results.isEmpty() ? "" : results.get(0);
+                        finishRecognition(text, null);
+                    }
+                    @Override public void onError(int error) {
+                        if (recognitionCall != call) return;
+                        finishRecognition(null, "ANDROID_STT_" + error);
+                    }
+                });
+                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                String locale = call.getString("language");
+                if (locale != null && !locale.isEmpty()) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale);
+                main.postDelayed(recognitionTimeout, 18000);
+                recognizer.startListening(intent);
+            } catch (RuntimeException error) {
+                finishRecognition(null, "ANDROID_STT_UNAVAILABLE");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void endRecognition(PluginCall call) {
+        main.post(() -> {
+            try {
+                if (recognizer != null) recognizer.stopListening();
+            } catch (RuntimeException error) {
+                finishRecognition(null, "ANDROID_STT_UNAVAILABLE");
+            }
+            call.resolve();
+        });
+    }
+
+    private void finishRecognition(String transcript, String error) {
+        PluginCall call = recognitionCall;
+        if (call == null) return;
+        recognitionCall = null;
+        main.removeCallbacks(recognitionTimeout);
+        if (recognizer != null) {
+            recognizer.destroy();
+            recognizer = null;
+        }
+        if (error != null) {
+            call.reject(error, error);
+        } else {
+            JSObject result = new JSObject();
+            result.put("transcript", transcript);
+            call.resolve(result);
+        }
+    }
 
     private static final class Session {
         final AudioRecord recorder;
@@ -151,11 +242,13 @@ public class NativeMicrophonePlugin extends Plugin {
 
     @Override
     protected void handleOnPause() {
+        main.post(() -> finishRecognition(null, "ANDROID_STT_CANCELLED"));
         discard();
     }
 
     @Override
     protected void handleOnDestroy() {
+        main.post(() -> finishRecognition(null, "ANDROID_STT_CANCELLED"));
         discard();
         worker.shutdownNow();
     }

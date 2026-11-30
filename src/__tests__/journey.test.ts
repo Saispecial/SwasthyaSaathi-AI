@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { NativeMicrophone } from '../plugins/nativeMicrophone';
 import { setSavedLanguage, listSavedMeasurements } from '../storage/db';
 import type { NativeOcrCaptureResult } from '../plugins/swasthyaOcr';
 
@@ -51,6 +52,24 @@ vi.mock('../plugins/swasthyaOcr', () => ({
     recognizeBase64Image: native.sample,
   },
 }));
+vi.mock('../plugins/nativeMicrophone', () => ({
+  NativeMicrophone: {
+    recognitionAvailable: vi.fn().mockResolvedValue({ available: false }),
+    recognize: vi.fn(),
+    endRecognition: vi.fn(),
+  },
+}));
+
+it('uses Android recognition and runs its final transcript without another tap', async () => {
+  await mount();
+  vi.mocked(NativeMicrophone.recognitionAvailable).mockResolvedValueOnce({ available: true });
+  vi.mocked(NativeMicrophone.recognize).mockResolvedValueOnce({ transcript: 'Record a Reading' });
+  await click('#btn-dock-mic');
+  expect(NativeMicrophone.recognize).toHaveBeenCalledWith({ language: 'en-IN' });
+  expect(host.querySelector('.screen-measure')).toBeTruthy();
+  expect(host.querySelector<HTMLInputElement>('#input-unified-utterance')?.value).toBe('Record a Reading');
+  expect(native.startRecording).not.toHaveBeenCalled();
+});
 vi.mock('../fixtures/sampleDocuments', async (importOriginal) => ({
   ...await importOriginal<typeof import('../fixtures/sampleDocuments')>(),
   renderSampleFixtureToPngDataUrl: () => ({

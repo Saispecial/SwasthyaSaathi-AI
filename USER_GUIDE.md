@@ -2,7 +2,7 @@
 
 ## 1. Install the APK on Any Android Phone (No ADB Needed)
 
-1. [Download the gallery preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-native-mic-preview/SwasthyaSaathi-AI-native-mic-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
+1. [Download the gallery preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-android-voice-preview/SwasthyaSaathi-AI-android-voice-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
 2. Tap the `.apk` file on your phone and allow **Install unknown apps** if prompted.
 3. Open **SwasthyaSaathi AI**.
 
@@ -23,7 +23,7 @@
 
 ### Use the microphone while the app is speaking
 
-Tap the microphone to interrupt the current reply. Wait for the listening indicator, speak your command, then tap the microphone again to submit it. A recording also submits after about 12 seconds. The transcript appears in the text box. Say a visible action such as **Scan Prescription**, **Scan**, or **Repeat** in the selected language to trigger that action. If speech cannot be recognized, retry or type in the same box. If it keeps failing, report the short code shown below the text box so we can tell whether the microphone captured audio or the speech service failed. The voice label shows whether the last reply played through Sarvam Bulbul, Android’s built-in voice, or the WebView voice.
+Tap the microphone to interrupt the current reply. Wait for the listening indicator, speak your command, then pause to let Android finish automatically or tap the microphone again to finish early. The transcript appears in the text box. Say a visible action such as **Scan Prescription**, **Scan**, or **Repeat** in the selected language to trigger that action. If speech cannot be recognized, retry or type in the same box. If it keeps failing, report the short code shown below the text box so we can tell whether the microphone captured audio or the speech service failed. The voice label shows whether the last reply played through Sarvam Bulbul, Android’s built-in voice, or the WebView voice.
 
 ## 3. Scan a report or prescription
 
@@ -59,3 +59,5 @@ The photo and extracted readings stay on the device during the review. The expla
 - **Camera frames and OCR stay 100% on-device** using bundled Google ML Kit Text Recognition v2.
 - A persistent banner and live status pill disclose whenever a voice clip or single selected line/term is sent over HTTPS.
 - **Zero images, audio clips, or transcripts** are stored in IndexedDB, Android storage, or backend logs.
+
+Android speech recognition uses the phone’s default speech service, which may process audio online. Sarvam Saaras is used when the Android service is unavailable.

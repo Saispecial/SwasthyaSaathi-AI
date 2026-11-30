@@ -36,6 +36,7 @@ import {
   type LanguageCode,
 } from './i18n/languages';
 import { classifyUtteranceCommand } from './intents/commandRouter';
+import { NativeMicrophone } from './plugins/nativeMicrophone';
 import { matchVisibleAction } from './intents/visibleActions';
 import {
   applyUtteranceToDraft,
@@ -93,6 +94,8 @@ export function App() {
   const [caption, setCaption] = useState<string>(STRINGS['en-IN'].chooseLanguageHint);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const micOperation = useRef(false);
+  const androidListening = useRef(false);
+  const trySaarasNext = useRef(false);
   const [micBusy, setMicBusy] = useState(false);
   const [micIssue, setMicIssue] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -1065,6 +1068,10 @@ export function App() {
     const generation = scanGeneration.current;
     try {
       if (isRecording) {
+        if (androidListening.current) {
+          await NativeMicrophone.endRecognition();
+          return;
+        }
         setIsRecording(false);
         const stt = await speechController.stopRecordingAndTranscribe(
           screen === 'onboarding' ? undefined : language
@@ -1094,7 +1101,40 @@ export function App() {
           setCaption(s.micDeniedInfo);
           return;
         }
+        const useSaaras = trySaarasNext.current;
+        trySaarasNext.current = false;
+        const available = !useSaaras && (await NativeMicrophone.recognitionAvailable()
+          .catch(() => ({ available: false }))).available;
+        if (available && generation === scanGeneration.current) {
+          androidListening.current = true;
+          setIsRecording(true);
+          const recognitionLanguage = screen === 'onboarding'
+            ? undefined : SUPPORTED_LANGUAGES.find((candidate) => candidate.code === language)?.ttsLocale;
+          void NativeMicrophone.recognize({ language: recognitionLanguage }).then(({ transcript }) => {
+            if (generation !== scanGeneration.current) return;
+            const text = transcript.trim();
+            if (text) {
+              setTypedInput(text);
+              void handleUnifiedUserUtterance(text).catch(() => setCaption(speechRetry[language]));
+            } else {
+              setMicIssue('ANDROID_STT_NO_MATCH');
+              setCaption(speechRetry[language]);
+            }
+          }).catch((error: { code?: string }) => {
+            if (generation !== scanGeneration.current || error?.code === 'ANDROID_STT_CANCELLED') return;
+            const code = error?.code ?? 'ANDROID_STT_UNAVAILABLE';
+            if (code !== 'ANDROID_STT_9') trySaarasNext.current = true;
+            setMicIssue(code);
+            setCaption(speechRetry[language]);
+          }).finally(() => {
+            androidListening.current = false;
+            setIsRecording(false);
+          });
+          return;
+        }
       }
+
+      if (generation !== scanGeneration.current) return;
       const result = await speechController.startRecording();
       if (result.started) {
         setIsRecording(true);
