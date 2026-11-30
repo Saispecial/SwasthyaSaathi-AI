@@ -24,6 +24,7 @@ test('real provider code: Gemini failures make exactly one OpenRouter request', 
       assert.equal(init.headers.Authorization, 'Bearer test-openrouter');
       const body = JSON.parse(init.body);
       assert.equal(body.model, 'google/gemma-4-31b-it:free');
+      assert.deepEqual(body.provider.max_price, { prompt: 0, completion: 0, request: 0 });
       assert.equal(body.messages.length, 2);
       return Response.json({ choices: [{ message: { content: explanation } }] });
     });
@@ -75,4 +76,20 @@ test('missing optional key makes no fallback request; Gemini success remains pri
     Response.json({ candidates: [{ content: { parts: [{ text: explanation }] } }] }));
   assert.equal(success.provider, 'gemini');
   assert.equal(success.triedFallback, false);
+});
+
+test('Gemini uses its output budget for complete short replies and rejects truncated text', async (t) => {
+  const original = { ...process.env };
+  t.after(() => { process.env = original; });
+  process.env.GEMINI_API_KEY = 'test-gemini';
+  delete process.env.SIMULATE_GEMINI_OUTAGE;
+  const outcome = await explainMedicalTermWithFailover(params, async (_url, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.generationConfig.thinkingConfig.thinkingBudget, 0);
+    assert.equal(body.generationConfig.maxOutputTokens, 512);
+    return Response.json({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'Unfinished sentence' }] } }] });
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.errorCode, 'GEMINI_INCOMPLETE');
+  assert.equal(outcome.explanation, undefined);
 });

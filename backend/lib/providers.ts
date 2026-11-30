@@ -94,7 +94,8 @@ export async function explainMedicalTermWithFailover(
             ],
             generationConfig: {
               temperature: 0.2,
-              maxOutputTokens: 260,
+              maxOutputTokens: 512,
+              thinkingConfig: { thinkingBudget: 0 },
             },
           }),
           signal: AbortSignal.timeout(geminiTimeoutMs),
@@ -103,8 +104,11 @@ export async function explainMedicalTermWithFailover(
 
       if (resp.ok) {
         const data = (await resp.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }>;
         };
+        if (data.candidates?.[0]?.finishReason === 'MAX_TOKENS') {
+          return { ok: false, errorCode: 'GEMINI_INCOMPLETE', triedFallback: false };
+        }
         const rawText = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ') || '';
         const safe = sanitizeExplanation(rawText);
         if (safe) {
@@ -136,6 +140,7 @@ export async function explainMedicalTermWithFailover(
         },
         body: JSON.stringify({
           model: openRouterModel,
+          provider: { max_price: { prompt: 0, completion: 0, request: 0 } },
           temperature: 0.2,
           max_tokens: 240,
           reasoning: { enabled: false },
@@ -147,6 +152,9 @@ export async function explainMedicalTermWithFailover(
         signal: AbortSignal.timeout(openRouterTimeoutMs),
       });
 
+      if (!orResp.ok) {
+        return { ok: false, errorCode: `OPENROUTER_HTTP_${orResp.status}`, triedFallback: true };
+      }
       if (orResp.ok) {
         const orData = (await orResp.json()) as {
           choices?: Array<{ message?: { content?: string } }>;
