@@ -4,7 +4,7 @@ Multilingual Android mobile companion (React + TypeScript + Capacitor + custom n
 
 ## Deliverables
 
-- **Installable Android APK:** [Download the Android APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-android-voice-preview/SwasthyaSaathi-AI-android-voice-debug.apk) (debug preview with camera and gallery import)
+- **Installable Android APK:** [Download the Android APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-medical-bill-preview/SwasthyaSaathi-AI-medical-bill-debug.apk) (debug preview with camera and gallery import)
 - **Patient & Tester User Guide:** [USER_GUIDE.md](USER_GUIDE.md)
 - **Printable Verification Fixtures:** [test-fixtures/printable-test-sheets.html](test-fixtures/printable-test-sheets.html), [two-row-lab-report.svg](test-fixtures/two-row-lab-report.svg), [fictional-prescription.svg](test-fixtures/fictional-prescription.svg), [obscured-decimal-lab-report.svg](test-fixtures/obscured-decimal-lab-report.svg)
 - **Native Android Plugin:** [SwasthyaOcrPlugin.java](android/app/src/main/java/in/swasthyasaathi/ai/SwasthyaOcrPlugin.java)

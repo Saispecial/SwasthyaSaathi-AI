@@ -4,7 +4,7 @@ import { detectMeasurementType } from '../measurement/parser';
 export type HighLevelCommand =
   | { type: 'switch_language'; lang: LanguageCode }
   | { type: 'stop_playback' }
-  | { type: 'go_scan'; kind?: 'lab' | 'prescription' }
+  | { type: 'go_scan'; kind?: 'lab' | 'medical_bill' }
   | { type: 'go_measure'; initialUtterance?: string }
   | { type: 'go_history' }
   | { type: 'capture_line' }
@@ -52,7 +52,7 @@ export function classifyUtteranceCommand(
   }
 
   if (currentScreen === 'home') {
-    if (/\b(?:scan|read)\s+(?:a |the |my )?prescription\b/i.test(text)) return { type: 'go_scan', kind: 'prescription' };
+    if (/\b(?:scan|read)\s+(?:a |the |my )?(?:medical|pharmacy|medicine)\s+bill\b/i.test(text)) return { type: 'go_scan', kind: 'medical_bill' };
     if (/\b(?:scan|read)\s+(?:a |the |my )?lab report\b/i.test(text)) return { type: 'go_scan', kind: 'lab' };
     if (/\brecord\s+(?:a |my )?reading\b/i.test(text)) return { type: 'go_measure' };
   }
@@ -152,7 +152,7 @@ export function classifyUtteranceCommand(
 
   // 5. Home / cross-screen navigation
   if (
-    /\b(?:read\s+(?:a\s+)?document|read\s+report|read\s+prescription|scan\s+document)\b/i.test(
+    /\b(?:read\s+(?:a\s+)?document|read\s+report|read\s+(?:medical|pharmacy|medicine)\s+bill|scan\s+document)\b/i.test(
       lower
     ) ||
     /(?:दस्तावेज़ पढ़ें|कागदपत्र वाचा|নথি পড়ুন|દસ્તાવેજ વાંચો|ದಾಖಲೆ ಓದಿ|രേഖ വായിക്കുക|କାଗଜପତ୍ର ପଢ଼ନ୍ତୁ|ਦਸਤਾਵੇਜ਼ ਪੜ੍ਹੋ|ஆவணத்தைப் படி|పత్రం చదవండి)/.test(

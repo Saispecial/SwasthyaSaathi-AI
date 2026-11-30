@@ -26,13 +26,13 @@ export async function prepareGalleryPhoto(file: File): Promise<string> {
   }
 }
 
-export function readGalleryDocument(capture: NativeOcrCaptureResult, kind: 'lab' | 'prescription') {
-  const allRows = reconstructRowsFromCapture(capture);
+export function readGalleryDocument(capture: NativeOcrCaptureResult, kind: 'lab' | 'medical_bill') {
+  const allRows = reconstructRowsFromCapture(capture, kind);
   const candidates = allRows.filter((row) => row.kind === kind);
   const readable = candidates.filter((row) =>
     row.minConfidence >= 0.65 &&
     row.rect.left > 0.005 && row.rect.right < 0.995 &&
-    (kind === 'prescription' || Boolean(row.value && row.label)) &&
+    Boolean(row.value && row.label) &&
     validateSingleSelectedRow(row, capture.guideGlareRatio, allRows).status === 'matched_single'
   );
   return { allRows, readable, skipped: candidates.length - readable.length };

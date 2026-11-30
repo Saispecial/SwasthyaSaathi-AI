@@ -2,7 +2,7 @@
 
 ## 1. Install the APK on Any Android Phone (No ADB Needed)
 
-1. [Download the gallery preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-android-voice-preview/SwasthyaSaathi-AI-android-voice-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
+1. [Download the Medical Bill preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-medical-bill-preview/SwasthyaSaathi-AI-medical-bill-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
 2. Tap the `.apk` file on your phone and allow **Install unknown apps** if prompted.
 3. Open **SwasthyaSaathi AI**.
 
@@ -23,14 +23,14 @@
 
 ### Use the microphone while the app is speaking
 
-Tap the microphone to interrupt the current reply. Wait for the listening indicator, speak your command, then pause to let Android finish automatically or tap the microphone again to finish early. The transcript appears in the text box. Say a visible action such as **Scan Prescription**, **Scan**, or **Repeat** in the selected language to trigger that action. If speech cannot be recognized, retry or type in the same box. If it keeps failing, report the short code shown below the text box so we can tell whether the microphone captured audio or the speech service failed. The voice label shows whether the last reply played through Sarvam Bulbul, Android’s built-in voice, or the WebView voice.
+Tap the microphone to interrupt the current reply. Wait for the listening indicator, speak your command, then pause to let Android finish automatically or tap the microphone again to finish early. The transcript appears in the text box. Say a visible action such as **Scan Medical Bill**, **Scan**, or **Repeat** in the selected language to trigger that action. If speech cannot be recognized, retry or type in the same box. If it keeps failing, report the short code shown below the text box so we can tell whether the microphone captured audio or the speech service failed. The voice label shows whether the last reply played through Sarvam Bulbul, Android’s built-in voice, or the WebView voice.
 
-## 3. Scan a report or prescription
+## 3. Scan a report or medical bill
 
-- **Live camera**. Tap **Scan Lab Report** or **Scan Prescription**, allow camera access, fit the full page inside the preview, then tap **Scan**. If camera access is denied, use **Open settings**, **Try a sample**, or the gallery.
-- **Gallery**. Tap **Choose a photo from gallery** on Home, choose **Lab Report** or **Prescription**, then select a clear image. The gallery option is also available from either scan screen.
-- **Listen and follow up**. The app automatically reads the first clear result or printed instruction in your selected language. Both capture methods keep readable rows available while you review the page. Ask “Repeat my glucose value” to hear the printed reading or “What does blood sugar measure?” for a general Gemini explanation. You can speak or type the question.
-- **If text is unclear**. Try a new photo that shows the whole page without glare. Confirm unclear prescription details with a pharmacist.
+- **Live camera**. Tap **Scan Lab Report** or **Scan Medical Bill**, allow camera access, fit the full page inside the preview, then tap **Scan**. If camera access is denied, use **Open settings**, **Try a sample**, or the gallery.
+- **Gallery**. Tap **Choose a photo from gallery** on Home, choose **Lab Report** or **Medical Bill**, then select a clear image. The gallery option is also available from either scan screen.
+- **Listen and follow up**. The app automatically reads the first clear result or medicine and its printed strength in your selected language. Both capture methods keep readable rows available while you review the page. Ask “Repeat my glucose value” to hear the printed reading or “What does blood sugar measure?” for a general Gemini explanation. You can speak or type the question.
+- **If text is unclear**. Try a new photo that shows the whole page without glare. The app explains common uses for medicines it can read. Confirm unclear names, strengths, and dosing instructions with a pharmacist.
 
 The photo and extracted readings stay on the device during the review. The explanation request sends the matched test or medicine name and selected language.
 

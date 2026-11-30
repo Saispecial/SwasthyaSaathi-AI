@@ -116,13 +116,13 @@ it('interrupts speech before opening the microphone and routes the resulting tra
 it('keeps the spoken transcript and selects a visible action in the current language', async () => {
   await mount();
   await typeReading('Telugu');
-  const label = host.querySelector('#btn-home-scan-prescription')!.textContent!.trim();
+  const label = host.querySelector('#btn-home-scan-medical-bill')!.textContent!.trim();
   native.transcribe.mockResolvedValueOnce({ ok: true, transcript: label });
   await click('#btn-dock-mic');
   await click('#btn-dock-mic');
   await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
   expect(native.transcribe).toHaveBeenCalledWith('te-IN');
-  expect(host.querySelector('.journey-title')?.textContent).toBe('ప్రిస్క్రిప్షన్');
+  expect(host.querySelector('.journey-title')?.textContent).toBe('మందుల బిల్లు');
   expect(host.querySelector<HTMLInputElement>('#input-unified-utterance')?.value).toBe(label);
 });
 
@@ -171,19 +171,19 @@ it('from Home opens native lab preview and automatically speaks the exact result
   expect(native.speak).toHaveBeenCalledWith('This test measures hemoglobin.', 'en-IN');
 });
 
-it('opens prescription capture, reads the verified printed instruction, and skips a missing dose on rescan', async () => {
+it('reads a bill medicine and its printed strength, and skips a row with only price and quantity', async () => {
   await mount();
-  const printed = 'Tab. Metformin 500 mg 1 tablet twice daily after food';
+  const printed = '1. Tab. Metformin 500 mg 10 tablets 45.00';
   native.capture.mockResolvedValueOnce(capture(printed));
-  await enterScan('#btn-home-scan-prescription');
+  await enterScan('#btn-home-scan-medical-bill');
   await click('#btn-capture-line');
-  expect(native.speak).toHaveBeenCalledWith(printed, 'en-IN');
-  expect(native.explain).not.toHaveBeenCalled();
-  native.capture.mockResolvedValueOnce(capture('Tab. Metformin 500 mg twice daily after food'));
+  expect(native.speak).toHaveBeenCalledWith('Metformin 500 mg', 'en-IN');
+  expect(native.explain).toHaveBeenCalledWith(expect.objectContaining({ term: 'Metformin', contextKind: 'medicine' }));
+  native.capture.mockResolvedValueOnce(capture('Tab. Metformin 10 tablets 45.00'));
   await enterScan('#btn-rescan');
   await click('#btn-capture-line');
   expect(host.querySelector('#matched-source-row')).toBeNull();
-  expect(host.textContent).toContain('I skipped the unclear instruction');
+  expect(host.textContent).toContain('No clear medicine and strength found');
 });
 
 it('offers system settings and separately labelled samples after denied permission', async () => {
@@ -202,20 +202,15 @@ it('offers system settings and separately labelled samples after denied permissi
   expect(native.capture).not.toHaveBeenCalled();
 });
 
-it('requests explicit consent before sending only the fictional handwriting fixture ID', async () => {
-  const request = vi.fn().mockResolvedValue(Response.json({ status: 'unreadable' }));
-  vi.stubGlobal('fetch', request);
+it('offers a fictional medical bill sample without the handwriting option', async () => {
   await mount();
-  await enterScan('#btn-home-scan-prescription');
-  const byText = (caption: string) => [...host.querySelectorAll('button')].find((button) => button.textContent === caption);
-  await act(async () => byText('Try handwriting')!.click());
-  expect(request).not.toHaveBeenCalled();
-  await act(async () => byText('Continue')!.click());
-  expect(request).toHaveBeenCalledWith(expect.stringContaining('/api/handwriting'), expect.objectContaining({
-    body: JSON.stringify({ fixture: 'unreadable_demo', consent: true }),
-  }));
-  expect(host.querySelector('#matched-source-row')).toBeNull();
-  expect(host.textContent).toContain('I skipped the unclear instruction');
+  await enterScan('#btn-home-scan-medical-bill');
+  expect(host.textContent).not.toContain('Try handwriting');
+  await click('#btn-toggle-samples');
+  native.sample.mockResolvedValueOnce(capture('Metformin 500 mg 10 tablets 45.00'));
+  await click('#btn-sample-fictional_medical_bill');
+  expect(host.querySelector('.sample-label')?.textContent).toBe('Fictional sample');
+  expect(native.speak).toHaveBeenCalledWith('Metformin 500 mg', 'en-IN');
 });
 
 async function typeReading(text: string) {
@@ -266,16 +261,16 @@ it('reads the first gallery result, uses the whole page for typed questions, and
   expect(host.querySelector('.gallery-row')).toBeNull();
 });
 
-it('reads imported printed directions before sending only the medicine name for a follow-up', async () => {
+it('reads an imported bill and sends only the medicine name for explanations', async () => {
   await mount();
-  await enterScan('#btn-home-scan-prescription');
-  const printed = 'Tab. Metformin 500 mg 1 tablet twice daily after food';
+  await enterScan('#btn-home-scan-medical-bill');
+  const printed = '1. Tab. Metformin 500 mg 10 tablets 45.00';
   native.sample.mockResolvedValueOnce(capture(printed));
   const picker = host.querySelector<HTMLInputElement>('input[type=file]')!;
-  Object.defineProperty(picker, 'files', { value: [new File(['fictional'], 'prescription.png', { type: 'image/png' })] });
+  Object.defineProperty(picker, 'files', { value: [new File(['fictional'], 'medical-bill.png', { type: 'image/png' })] });
   await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
-  expect(native.speak).toHaveBeenCalledWith(printed, 'en-IN');
-  expect(native.explain).not.toHaveBeenCalled();
+  expect(native.speak).toHaveBeenCalledWith('Metformin 500 mg', 'en-IN');
+  expect(native.explain).toHaveBeenCalledWith(expect.objectContaining({ term: 'Metformin', contextKind: 'medicine' }));
   await typeReading('Can you tell me more about Metformin?');
   expect(native.explain).toHaveBeenCalledWith({
     term: 'Metformin', contextKind: 'medicine', targetLanguageCode: 'en-IN', signal: expect.any(AbortSignal),

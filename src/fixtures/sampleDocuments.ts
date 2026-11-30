@@ -1,6 +1,6 @@
 export type SampleFixtureId =
   | 'two_row_lab'
-  | 'fictional_prescription'
+  | 'fictional_medical_bill'
   | 'obscured_decimal_lab'
   | 'unreadable_handwriting';
 
@@ -19,8 +19,8 @@ export const SAMPLE_FIXTURES: SampleFixtureMeta[] = [
     defaultGuideY: 0.40,
   },
   {
-    id: 'fictional_prescription',
-    title: 'Fictional Prescription (Printed)',
+    id: 'fictional_medical_bill',
+    title: 'Fictional Medical Bill (Printed)',
     subtitle: 'Tab. Metformin 500 mg & Tab. Amlodipine 5 mg',
     defaultGuideY: 0.41,
   },
@@ -120,13 +120,13 @@ export function renderSampleFixtureToPngDataUrl(fixtureId: SampleFixtureId): {
     ctx.fillText('126', 520, 720);
     ctx.fillText('mg/dL', 690, 720);
     ctx.fillText('70 - 100', 820, 720);
-  } else if (fixtureId === 'fictional_prescription') {
+  } else if (fixtureId === 'fictional_medical_bill') {
     ctx.fillStyle = '#111827';
     ctx.font = 'bold 34px Arial, sans-serif';
-    ctx.fillText('SEVA COMMUNITY CLINIC — PRESCRIPTION (FICTIONAL)', 70, 140);
+    ctx.fillText('SEVA PHARMACY - MEDICAL BILL (FICTIONAL)', 70, 140);
     ctx.font = '24px Arial, sans-serif';
     ctx.fillStyle = '#374151';
-    ctx.fillText('Dr. Meera Kulkarni, MBBS (Reg. 00000-DEMO)    Date: 30-Nov-2026', 70, 195);
+    ctx.fillText('Invoice DEMO-001     Medicine / Strength     Quantity     Amount', 70, 195);
 
     ctx.strokeStyle = '#9ca3af';
     ctx.lineWidth = 2;
@@ -138,9 +138,9 @@ export function renderSampleFixtureToPngDataUrl(fixtureId: SampleFixtureId): {
     ctx.fillStyle = '#000000';
     ctx.font = '30px Arial, sans-serif';
     // Line 1 (Y = 645 -> normalized ~0.448)
-    ctx.fillText('Tab. Metformin 500 mg   1 tablet twice daily after food   30 days', 75, 645);
+    ctx.fillText('Tab. Metformin 500 mg   10 tablets   45.00', 75, 645);
     // Line 2 (Y = 760 -> normalized ~0.528)
-    ctx.fillText('Tab. Amlodipine 5 mg   1 tablet once daily in the morning   30 days', 75, 760);
+    ctx.fillText('Tab. Amlodipine 5 mg   10 tablets   32.00', 75, 760);
   } else {
     // Unreadable cursive handwriting strokes in the guide band (Y ~ 640..730)
     ctx.strokeStyle = '#1e293b';

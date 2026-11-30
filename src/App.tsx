@@ -72,7 +72,7 @@ import {
   type SavedMeasurementRecord,
 } from './storage/db';
 
-import { handwritingCopy, journeyCopy } from './i18n/journeyCopy';
+import { journeyCopy } from './i18n/journeyCopy';
 import { speechRetry } from './i18n/speechRetry';
 import { galleryCopy } from './i18n/galleryCopy';
 import { findQuestionRow, prepareGalleryPhoto, readGalleryDocument } from './ocr/galleryDocument';
@@ -81,7 +81,7 @@ function pagePrompt(text: string): string {
   return text.match(/^.+?[.।](?:\s|$)/)?.[0].trim() ?? text;
 }
 
-type DocumentKind = 'lab' | 'prescription';
+type DocumentKind = 'lab' | 'medical_bill';
 type ScreenMode = 'onboarding' | 'home' | 'scan' | 'measure' | 'history';
 
 export function App() {
@@ -116,7 +116,6 @@ export function App() {
   const [documentSkipped, setDocumentSkipped] = useState(false);
   const [showGalleryChooser, setShowGalleryChooser] = useState(false);
   const galleryInputRef = useRef<HTMLInputElement>(null);
-  const [handwritingConsent, setHandwritingConsent] = useState(false);
   const [explaining, setExplaining] = useState(false);
   const [onboardingChoice, setOnboardingChoice] = useState<LanguageCode>('en-IN');
   const [savedReading, setSavedReading] = useState(false);
@@ -163,7 +162,6 @@ export function App() {
   const gallery = galleryCopy[language];
   const languageRef = useRef(language);
   languageRef.current = language;
-  const [tryHandwriting, shareSample, handwritingUnavailable] = handwritingCopy[language];
 
   const speakAndCaption = useCallback(
     async (text: string, langOverride?: LanguageCode) => {
@@ -282,13 +280,13 @@ export function App() {
     const reading = formatStructuredRowLocally(row, targetLang);
     setTranslatedLine(reading);
     setCaption(reading);
-    if (row.kind !== 'lab') {
+    if (row.kind !== 'lab' && row.kind !== 'medical_bill') {
       await speechController.speak(reading, targetLang);
       return;
     }
     setExplaining(true);
     const explanation = navigator.onLine
-      ? explainTermGeminiApi({ term: row.label, contextKind: 'lab_test', targetLanguageCode: targetLang, signal: abort.signal })
+      ? explainTermGeminiApi({ term: row.medicalTerm || row.label, contextKind: row.kind === 'medical_bill' ? 'medicine' : 'lab_test', targetLanguageCode: targetLang, signal: abort.signal })
       : Promise.resolve({ ok: false, explanation: undefined });
     await speechController.speak(reading, targetLang);
     const result = await explanation;
@@ -343,7 +341,6 @@ export function App() {
     setIsGalleryPhoto(false);
     setDocumentSkipped(false);
     setAllRows([]);
-    setHandwritingConsent(false);
     setShowSamplePicker(false);
     setShowGalleryChooser(false);
     setCameraPhase(fromGallery ? 'idle' : 'opening');
@@ -433,12 +430,12 @@ export function App() {
 
       if (resolution.status === 'unreadable_handwriting') {
         setSelectedRow(null);
-        await speakAndCaption(documentKind === 'prescription' ? ui.unclearRx : s.printedCopyPrompt);
+        await speakAndCaption(documentKind === 'medical_bill' ? ui.unclearBill : s.printedCopyPrompt);
         return;
       }
 
       setSelectedRow(null);
-      await speakAndCaption(documentKind === 'prescription' ? ui.unclearRx : ui.cameraError);
+      await speakAndCaption(documentKind === 'medical_bill' ? ui.unclearBill : ui.cameraError);
     },
     [
       language, documentKind, ui,
@@ -466,8 +463,8 @@ export function App() {
     if (result.readable[0]) {
       await translateVerifyAndSpeakRow(result.readable[0], activeLanguage);
     } else {
-      await speakAndCaption(documentKind === 'prescription'
-        ? journeyCopy[activeLanguage].unclearRx : galleryCopy[activeLanguage][3], activeLanguage);
+      await speakAndCaption(documentKind === 'medical_bill'
+        ? journeyCopy[activeLanguage].unclearBill : galleryCopy[activeLanguage][3], activeLanguage);
     }
   }, [documentKind, speakAndCaption, stopLiveCamera, translateVerifyAndSpeakRow]);
 
@@ -497,7 +494,6 @@ export function App() {
     setCameraPhase('scanning');
     setShowSamplePicker(false);
     setSampleMode(false);
-    setHandwritingConsent(false);
     setFrozenCapture(null);
     setSelectedRow(null);
     setAllRows([]);
@@ -538,12 +534,16 @@ export function App() {
 
       const rendered = renderSampleFixtureToPngDataUrl(fixtureId);
 
+      const applySample = (capture: NativeOcrCaptureResult) => fixtureId === 'fictional_medical_bill'
+        ? applyPageCapture(capture, generation)
+        : applyCaptureOutcome(capture, targetY, generation);
+
       if (Capacitor.isNativePlatform()) {
         const nativeCapture = await SwasthyaOcr.recognizeBase64Image({
           base64Png: rendered.base64Png,
           guideNormalizedY: targetY,
         });
-        if (generation === scanGeneration.current) await applyCaptureOutcome(nativeCapture, targetY, generation);
+        if (generation === scanGeneration.current) await applySample(nativeCapture);
         return;
       }
 
@@ -639,17 +639,17 @@ export function App() {
                   elements: [],
                 },
               ]
-            : fixtureId === 'fictional_prescription'
+            : fixtureId === 'fictional_medical_bill'
               ? [
                   {
-                    text: 'Tab. Metformin 500 mg   1 tablet twice daily after food   30 days',
+                    text: 'Tab. Metformin 500 mg   10 tablets   45.00',
                     confidence: 0.96,
                     angle: 0,
                     box: { left: 75, top: 616, right: 980, bottom: 652 },
                     elements: [],
                   },
                   {
-                    text: 'Tab. Amlodipine 5 mg   1 tablet once daily in the morning   30 days',
+                    text: 'Tab. Amlodipine 5 mg   10 tablets   32.00',
                     confidence: 0.96,
                     angle: 0,
                     box: { left: 75, top: 730, right: 995, bottom: 766 },
@@ -658,7 +658,7 @@ export function App() {
                 ]
               : [];
 
-      await applyCaptureOutcome(
+      await applySample(
         {
           frozenFrameDataUrl: rendered.dataUrl,
           imageWidth: rendered.width,
@@ -669,56 +669,26 @@ export function App() {
           lines: fallbackLines,
           guideGlareRatio: fixtureId === 'obscured_decimal_lab' ? 0.28 : 0.01,
           guideInkStrokeRatio: fixtureId === 'unreadable_handwriting' ? 0.09 : 0.03,
-        },
-        targetY, generation
+        }
       );
     },
-    [applyCaptureOutcome, guideNormalizedY]
+    [applyCaptureOutcome, applyPageCapture, guideNormalizedY]
   );
-
-  const runHandwritingDemo = async () => {
-    const generation = ++scanGeneration.current;
-    cancelExplanation();
-    setHandwritingConsent(false);
-    setSampleMode(true);
-    setCameraPhase('scanning');
-    await stopLiveCamera();
-    if (generation !== scanGeneration.current) return;
-    const sample = renderSampleFixtureToPngDataUrl('unreadable_handwriting');
-    setFrozenCapture({
-      frozenFrameDataUrl: sample.dataUrl, imageWidth: sample.width, imageHeight: sample.height,
-      viewportWidth: sample.width, viewportHeight: sample.height, rotationDegrees: 0,
-      lines: [], guideGlareRatio: 0, guideInkStrokeRatio: 0,
-    });
-    let recognized = false;
-    try {
-      const response = await fetch(`${getEffectiveBackendUrl()}/api/handwriting`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fixture: 'unreadable_demo', consent: true }),
-        signal: AbortSignal.timeout(15000),
-      });
-      recognized = response.ok && (await response.json()).status === 'unreadable';
-    } catch {
-      // Keep the sample visible when the service is offline or unavailable.
-    }
-    if (generation !== scanGeneration.current) return;
-    setCameraPhase('idle');
-    await speakAndCaption(recognized ? ui.unclearRx : handwritingUnavailable);
-  };
 
   // Row follow-up actions: "Just my number", "The line below", "What does that test measure?"
   const handleJustMyNumber = useCallback(async () => {
     if (!selectedRow) return;
     await speechController.interruptPlayback();
-    if (selectedRow.value) {
+    if (selectedRow.kind === 'medical_bill') {
+      await speakAndCaption(formatStructuredRowLocally(selectedRow, language));
+    } else if (selectedRow.value) {
       const msg = s.justNumberTemplate(selectedRow.value, selectedRow.unit || '');
       await speakAndCaption(msg);
     } else {
       const nums = selectedRow.rawText.match(/\d+(?:\.\d+)?\s*(?:mg|mcg|g\/dL|mg\/dL|mmol\/L|%)?/i);
       await speakAndCaption(nums ? nums[0] : selectedRow.rawText);
     }
-  }, [s, selectedRow, speakAndCaption]);
+  }, [language, s, selectedRow, speakAndCaption]);
 
   const handleLineBelow = useCallback(async () => {
     if (!selectedRow || allRows.length === 0) return;
@@ -762,14 +732,14 @@ export function App() {
         setAmbiguousPair(null);
         setPendingBelowRow(null);
         setSelectedRow(null);
-        await speakAndCaption(ui.unclearRx);
+        await speakAndCaption(ui.unclearBill);
       }
     },
     [
       allRows,
       frozenCapture,
       language,
-      ui.unclearRx,
+      ui.unclearBill,
       s.glareHiddenDigit,
       s.unmatchedValuePrompt,
       speakAndCaption,
@@ -794,7 +764,7 @@ export function App() {
     setExplaining(true);
 
     const term = row.medicalTerm || row.label;
-    const contextKind = row.kind === 'prescription' ? 'medicine' : 'lab_test';
+    const contextKind = row.kind === 'medical_bill' ? 'medicine' : 'lab_test';
 
     const res = await explainTermGeminiApi({
       term,
@@ -919,16 +889,16 @@ export function App() {
       const selectedAction = matchVisibleAction(rawText, [
         ...(screen === 'home' ? [
           { label: ui.scanLab, command: { type: 'go_scan', kind: 'lab' } },
-          { label: ui.scanRx, command: { type: 'go_scan', kind: 'prescription' } },
+          { label: ui.scanBill, command: { type: 'go_scan', kind: 'medical_bill' } },
           { label: ui.record, command: { type: 'go_measure' } },
           { label: s.history, command: { type: 'go_history' } },
         ] as const : []),
         ...(screen === 'scan' ? [
           ...(cameraLive && cameraPhase !== 'scanning' ? [{ label: ui.scan, command: { type: 'capture_line' } } as const] : []),
           ...(selectedRow && !ambiguousPair ? [
-            { label: s.justMyNumber, command: { type: 'just_my_number' } },
+            { label: documentKind === 'medical_bill' ? ui.strength : s.justMyNumber, command: { type: 'just_my_number' } },
             { label: s.lineBelow, command: { type: 'line_below' } },
-            { label: explainFailed ? ui.retry : s.whatDoesItMeasure, command: { type: 'explain_term' } },
+            { label: explainFailed ? ui.retry : documentKind === 'medical_bill' ? ui.explainMedicine : s.whatDoesItMeasure, command: { type: 'explain_term' } },
             { label: s.repeatReading, command: { type: 'repeat_row' } },
             { label: ui.pause, command: { type: 'stop_playback' } },
           ] as const : []),
@@ -1405,8 +1375,8 @@ export function App() {
             <button id="btn-home-scan-lab" className="journey-action" onClick={() => void enterScanJourney('lab')}>
               <FlaskConical size={33} /><span>{ui.scanLab}</span><ChevronRight size={23} />
             </button>
-            <button id="btn-home-scan-prescription" className="journey-action" onClick={() => void enterScanJourney('prescription')}>
-              <FileText size={33} /><span>{ui.scanRx}</span><ChevronRight size={23} />
+            <button id="btn-home-scan-medical-bill" className="journey-action" onClick={() => void enterScanJourney('medical_bill')}>
+              <FileText size={33} /><span>{ui.scanBill}</span><ChevronRight size={23} />
             </button>
             <button id="btn-home-record-measurement" className="journey-action" onClick={() => void enterMeasurementJourney()}>
               <Mic size={33} /><span>{ui.record}</span><ChevronRight size={23} />
@@ -1416,11 +1386,11 @@ export function App() {
               <ImagePlus size={20} /> {gallery[0]}
             </button>}
             {showGalleryChooser && <div className="action-grid-2">
-              {(['lab', 'prescription'] as const).map((kind) => (
+              {(['lab', 'medical_bill'] as const).map((kind) => (
                 <button key={kind} className="choice-btn" onClick={() => {
                   void enterScanJourney(kind, true);
                   galleryInputRef.current?.click();
-                }}>{kind === 'lab' ? ui.lab : ui.rx}</button>
+                }}>{kind === 'lab' ? ui.lab : ui.bill}</button>
               ))}
             </div>}
             <button id="btn-home-history" className="history-link" onClick={() => void enterHistoryScreen()}>
@@ -1432,7 +1402,7 @@ export function App() {
         {/* 3. Journey 1: Read the Intended Printed Line */}
         {screen === 'scan' && (
           <>
-            <h2 className="journey-title">{documentKind === 'lab' ? ui.lab : ui.rx}</h2>
+            <h2 className="journey-title">{documentKind === 'lab' ? ui.lab : ui.bill}</h2>
             {sampleMode && <strong className="sample-label">{ui.sample}</strong>}
             {isGalleryPhoto && documentRows !== null && <strong className="sample-label">{gallery[1]}</strong>}
             <div
@@ -1580,22 +1550,12 @@ export function App() {
             {cameraPhase === 'failed' && cameraPermission === 'denied' && Capacitor.isNativePlatform() && (
               <button className="choice-btn" onClick={() => void SwasthyaOcr.openAppSettings()}>{ui.settings}</button>
             )}
-            {documentKind === 'prescription' && !selectedRow && cameraPhase !== 'scanning' && (
-              <div className="card-panel">
-                <button className="choice-btn" onClick={() => setHandwritingConsent(true)}>{tryHandwriting}</button>
-                {handwritingConsent && <>
-                  <p>{shareSample}</p>
-                  <button className="choice-btn filled" onClick={() => void runHandwritingDemo()}>{ui.continue}</button>
-                  <button className="choice-btn" onClick={() => setHandwritingConsent(false)}>{s.noCancel}</button>
-                </>}
-              </div>
-            )}
             {/* Sample / Printable Clinical Test Sheets (Camera-denied fallback & deterministic verification) */}
             {showSamplePicker && !frozenCapture && (
               <div className="card-panel">
                 <div style={{ fontWeight: 800, marginBottom: 8 }}>{s.useSampleDocument}</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {SAMPLE_FIXTURES.filter((fx) => documentKind === 'lab' ? fx.id.includes('lab') : !fx.id.includes('lab')).map((fx) => (
+                  {SAMPLE_FIXTURES.filter((fx) => documentKind === 'lab' ? fx.id.includes('lab') : fx.id === 'fictional_medical_bill').map((fx) => (
                     <button
                       key={fx.id}
                       type="button"
@@ -1683,11 +1643,11 @@ export function App() {
             {/* Selected Row Details & Follow-up Actions */}
             {selectedRow && !ambiguousPair && (
               <div className="card-panel">
-                <strong>{documentKind === 'prescription' ? ui.printed : selectedRow.label}</strong>
+                <strong>{selectedRow.label}</strong>
                 {selectedRow.value && <div className="result-value">{selectedRow.value} {selectedRow.unit}</div>}
                 {selectedRow.range && <div>{ui.range} {selectedRow.range}</div>}
                 {(explaining || isSpeaking) && <div className="speaking-panel" role="status">
-                  <Activity size={23} />{documentKind === 'lab' ? ui.explainingLab : ui.explainingRx}
+                  <Activity size={23} />{documentKind === 'lab' ? ui.explainingLab : ui.explainingBill}
                 </div>}
                 <div id="matched-source-row" className="source-row-box">
                   {selectedRow.rawText}
@@ -1748,7 +1708,7 @@ export function App() {
                     className="choice-btn"
                     onClick={() => void handleJustMyNumber()}
                   >
-                    {s.justMyNumber}
+                    {documentKind === 'medical_bill' ? ui.strength : s.justMyNumber}
                   </button>
                   <button
                     type="button"
@@ -1764,7 +1724,7 @@ export function App() {
                     className="choice-btn"
                     onClick={() => void handleExplainTerm()}
                   >
-                    {explainFailed ? ui.retry : s.whatDoesItMeasure}
+                    {explainFailed ? ui.retry : documentKind === 'medical_bill' ? ui.explainMedicine : s.whatDoesItMeasure}
                   </button>
                   <button
                     type="button"

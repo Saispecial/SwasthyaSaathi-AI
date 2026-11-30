@@ -11,7 +11,7 @@ export interface ReconstructedRow {
   rect: NormalizedRect;
   rawText: string;
   columns: string[];
-  kind: 'lab' | 'prescription' | 'header' | 'generic';
+  kind: 'lab' | 'prescription' | 'medical_bill' | 'header' | 'generic';
   label: string;
   value?: string;
   unit?: string;
@@ -82,7 +82,7 @@ interface MappedFragment {
  * Reconstructs horizontal document rows by grouping column entries sharing vertical position,
  * preserving left-to-right column order (test name, result, unit, printed range).
  */
-export function reconstructRowsFromCapture(capture: NativeOcrCaptureResult): ReconstructedRow[] {
+export function reconstructRowsFromCapture(capture: NativeOcrCaptureResult, documentKind?: 'lab' | 'prescription' | 'medical_bill'): ReconstructedRow[] {
   const transformParams: CameraTransformParams = {
     rawWidth: capture.imageWidth,
     rawHeight: capture.imageHeight,
@@ -157,7 +157,7 @@ export function reconstructRowsFromCapture(capture: NativeOcrCaptureResult): Rec
     const rawText = columns.join('  ');
     const minConfidence = Math.min(...cluster.map((c) => c.confidence));
 
-    const parsed = parseRowSemantics(columns, rawText);
+    const parsed = documentKind === 'medical_bill' ? parseMedicalBillRow(rawText) : parseRowSemantics(columns, rawText);
 
     return {
       id: `row-${idx}`,
@@ -200,11 +200,31 @@ function splitIntoFineColumns(cluster: MappedFragment[]): string[] {
   return multiSpaceParts.length > 1 ? multiSpaceParts : [single];
 }
 
+function parseMedicalBillRow(rawText: string): ReturnType<typeof parseRowSemantics> {
+  const text = rawText.trim().replace(/\s+/g, ' ');
+  // A quantity or price alone cannot establish a medicine strength.
+  const match = text.match(/^(?:\d+[.)]?\s+)?(?:(?:tab(?:let)?|cap(?:sule)?|syp|syrup|inj(?:ection)?)\.?\s+)?([A-Za-z][A-Za-z0-9&+'().-]*(?:\s+[A-Za-z][A-Za-z0-9&+'().-]*){0,5})\s+(\d+(?:\.\d+)?)\s*(mg|mcg|\u00b5g|\u03bcg|g|iu|units?)(\s*\/\s*(?:\d+(?:\.\d+)?\s*)?ml)?(?=\s|$)/i);
+  const label = match?.[1].trim();
+  const flags = { hasBrokenDecimal: false, hasMissingLabel: false, hasMissingResultWithUnitOrRange: false };
+
+  if (!match || !label || /[?*�]/.test(text) ||
+      /^(?:total|sub\s*total|discount|invoice|bill|gst|tax|qty|batch|expiry|mrp|amount|price|pharmacy|shipping|payment)\b/i.test(label)) {
+    return { ...flags, kind: 'generic', label: text };
+  }
+
+  // Multi-ingredient strengths require a separate parser. A partial strength would be misleading.
+  if (/^\s*[/+&-]/.test(text.slice(match[0].length))) {
+    return { ...flags, kind: 'generic', label: text };
+  }
+
+  return { ...flags, kind: 'medical_bill', label, medicalTerm: label, value: match[2], unit: match[3] + (match[4] || '') };
+}
+
 function parseRowSemantics(
   columns: string[],
   rawText: string
 ): {
-  kind: 'lab' | 'prescription' | 'header' | 'generic';
+  kind: 'lab' | 'prescription' | 'medical_bill' | 'header' | 'generic';
   label: string;
   value?: string;
   unit?: string;
@@ -388,9 +408,9 @@ function parseRowSemantics(
 export function resolveIntendedRow(
   capture: NativeOcrCaptureResult,
   guideNormalizedY: number,
-  documentKind?: 'lab' | 'prescription'
+  documentKind?: 'lab' | 'prescription' | 'medical_bill'
 ): ScanResolution {
-  const allRows = reconstructRowsFromCapture(capture);
+  const allRows = reconstructRowsFromCapture(capture, documentKind);
   const contentRows = allRows.filter((r) => r.kind !== 'header');
 
   // Detect unreadable handwriting: ink strokes are clearly visible inside the guide band,

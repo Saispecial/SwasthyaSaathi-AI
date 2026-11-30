@@ -941,7 +941,7 @@ const PRESCRIPTION_PHRASE_TRANSLATIONS: Record<
  */
 export function formatStructuredRowLocally(
   row: {
-    kind: 'lab' | 'prescription' | 'header' | 'generic';
+    kind: 'lab' | 'prescription' | 'medical_bill' | 'header' | 'generic';
     label: string;
     value?: string;
     unit?: string;
@@ -950,6 +950,7 @@ export function formatStructuredRowLocally(
   },
   lang: LanguageCode
 ): string {
+  if (row.kind === 'medical_bill') return [row.label, row.value, row.unit].filter(Boolean).join(' ');
   const s = STRINGS[lang];
   if (lang === 'en-IN') {
     if (row.kind === 'lab' && row.value) {
