@@ -183,7 +183,7 @@ it('reads a bill medicine and its printed strength, and skips a row with only pr
   await enterScan('#btn-rescan');
   await click('#btn-capture-line');
   expect(host.querySelector('#matched-source-row')).toBeNull();
-  expect(host.textContent).toContain('No clear medicine and strength found');
+  expect(host.textContent).toContain('No medicine items could be matched');
 });
 
 it('offers system settings and separately labelled samples after denied permission', async () => {

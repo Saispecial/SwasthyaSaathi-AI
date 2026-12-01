@@ -32,7 +32,7 @@ export function readGalleryDocument(capture: NativeOcrCaptureResult, kind: 'lab'
   const readable = candidates.filter((row) =>
     row.minConfidence >= 0.65 &&
     row.rect.left > 0.005 && row.rect.right < 0.995 &&
-    Boolean(row.value && row.label) &&
+    Boolean(row.label && (kind === 'medical_bill' || row.value)) &&
     validateSingleSelectedRow(row, capture.guideGlareRatio, allRows).status === 'matched_single'
   );
   const uncertain = candidates.filter((row) => !readable.includes(row));

@@ -2,7 +2,7 @@
 
 ## 1. Install the APK on Any Android Phone (No ADB Needed)
 
-1. [Download the Medical Bill preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.3-ask-question-preview/SwasthyaSaathi-AI-ask-question-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
+1. [Download the Medical Bill preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.4-bill-table-preview/SwasthyaSaathi-AI-bill-table-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
 2. Tap the `.apk` file on your phone and allow **Install unknown apps** if prompted.
 3. Open **SwasthyaSaathi AI**.
 

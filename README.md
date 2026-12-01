@@ -5,7 +5,7 @@ Multilingual Android mobile companion (React + TypeScript + Capacitor + custom n
 ## Deliverables
 
 - **Hackathon web demo:** [Open SwasthyaSaathi AI](https://swasthyasaathi-web.vercel.app). The browser uses built-in lab report and medical bill samples and supports typed readings and History.
-- **Installable Android APK:** [Download the Android APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.3-ask-question-preview/SwasthyaSaathi-AI-ask-question-debug.apk) (debug preview with camera and gallery import)
+- **Installable Android APK:** [Download the Android APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.4-bill-table-preview/SwasthyaSaathi-AI-bill-table-debug.apk) (debug preview with camera and gallery import)
 - **Patient & Tester User Guide:** [USER_GUIDE.md](USER_GUIDE.md)
 - **Printable Verification Fixtures:** [test-fixtures/printable-test-sheets.html](test-fixtures/printable-test-sheets.html), [two-row-lab-report.svg](test-fixtures/two-row-lab-report.svg), [fictional-prescription.svg](test-fixtures/fictional-prescription.svg), [obscured-decimal-lab-report.svg](test-fixtures/obscured-decimal-lab-report.svg)
 - **Native Android Plugin:** [SwasthyaOcrPlugin.java](android/app/src/main/java/in/swasthyasaathi/ai/SwasthyaOcrPlugin.java)

@@ -1737,14 +1737,16 @@ export function App() {
                     inputRef.current?.focus();
                     inputRef.current?.select();
                   }}><MessageCircle size={16} /> {ui.ask}</button>
-                  <button
-                    type="button"
-                    id="btn-just-my-number"
-                    className="choice-btn"
-                    onClick={() => void handleJustMyNumber()}
-                  >
-                    {documentKind === 'medical_bill' ? ui.strength : s.justMyNumber}
-                  </button>
+                  {(documentKind !== 'medical_bill' || selectedRow.value) && (
+                    <button
+                      type="button"
+                      id="btn-just-my-number"
+                      className="choice-btn"
+                      onClick={() => void handleJustMyNumber()}
+                    >
+                      {documentKind === 'medical_bill' ? ui.strength : s.justMyNumber}
+                    </button>
+                  )}
                   <button
                     type="button"
                     id="btn-line-below"

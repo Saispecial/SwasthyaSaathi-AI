@@ -58,3 +58,38 @@ it('still reads medicine strengths when word positions split invoice cells', () 
   expect(readable[0]).toMatchObject({ label: 'Metformin', value: '500', unit: 'mg' });
 });
 
+
+
+it('extracts hospital issue rows by item column without treating other columns as strength', () => {
+  const issueRow = (item: string, top: number) => rowLine([
+    line(item, 75, top, 190),
+    line('AB230', 300, top, 55),
+    line('31/08/2028', 430, top, 86),
+    line('10.000', 595, top, 72, 0.25),
+    line('139.90', 740, top, 65),
+  ]);
+  const page = capture([
+    line('PATIENT INFORMATION', 75, 72, 220),
+    rowLine([line('Item Name', 75, 110, 88), line('Batch No', 300, 110, 80), line('Exp Date', 430, 110, 82)]),
+    issueRow('FICTICARE Q10', 132),
+    issueRow('NOVA-24 TAB', 146),
+    issueRow('CLEARDOSE 1.5 GM INJ', 160),
+    issueRow('TAB FICTIVEX -500 MG', 174),
+    issueRow('SALINE 100 ML', 188),
+    issueRow('FICTIBLEND 20 MG + 5 MG', 202),
+    issueRow('FICTIONAL 1. 5 MG', 216),
+    line('Net Amount', 75, 240, 100),
+    issueRow('SHOULD NOT APPEAR', 256),
+  ]);
+  const { readable } = readGalleryDocument(page, 'medical_bill');
+  expect(readable.map(({ medicalTerm, value, unit }) => [medicalTerm, value, unit])).toEqual([
+    ['FICTICARE Q10', undefined, undefined],
+    ['NOVA-24', undefined, undefined],
+    ['CLEARDOSE', '1.5', 'GM'],
+    ['FICTIVEX', '500', 'MG'],
+    ['SALINE', '100', 'ML'],
+    ['FICTIBLEND', undefined, undefined],
+    ['FICTIONAL', undefined, undefined],
+  ]);
+  expect(readable[0].rawText).toBe('FICTICARE Q10');
+});

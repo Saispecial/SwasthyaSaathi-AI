@@ -166,6 +166,10 @@ export function reconstructRowsFromCapture(capture: NativeOcrCaptureResult, docu
     const table = reconstructLabTable(clusters, medianHeight);
     if (table) return table;
   }
+  if (documentKind === 'medical_bill') {
+    const table = reconstructMedicalBillTable(clusters);
+    if (table) return table;
+  }
   return clusters.map((cluster, idx) => buildRow(cluster, idx, documentKind));
 }
 
@@ -288,24 +292,60 @@ function splitIntoFineColumns(cluster: MappedFragment[]): string[] {
   return multiSpaceParts.length > 1 ? multiSpaceParts : [single];
 }
 
-function parseMedicalBillRow(rawText: string): ReturnType<typeof parseRowSemantics> {
-  const text = rawText.trim().replace(/\s+/g, ' ');
-  // A quantity or price alone cannot establish a medicine strength.
-  const match = text.match(/^(?:\d+[.)]?\s+)?(?:(?:tab(?:let)?|cap(?:sule)?|syp|syrup|inj(?:ection)?)\.?\s+)?([A-Za-z][A-Za-z0-9&+'().-]*(?:\s+[A-Za-z][A-Za-z0-9&+'().-]*){0,5})\s+(\d+(?:\.\d+)?)\s*(mg|mcg|\u00b5g|\u03bcg|g|iu|units?)(\s*\/\s*(?:\d+(?:\.\d+)?\s*)?ml)?(?=\s|$)/i);
-  const label = match?.[1].trim();
+function reconstructMedicalBillTable(clusters: MappedFragment[][]): ReconstructedRow[] | undefined {
+  for (const [index, header] of clusters.entries()) {
+    const item = header.find(({ text }) => /^(?:item(?:\s+name)?|product(?:\s+name)?|medicine(?:\s+name)?)$/i.test(text));
+    const batch = header.find(({ text }) => /^batch(?:\s*(?:no\.?|number))?$/i.test(text));
+    const expiry = header.find(({ text }) => /^(?:exp\.?|expiry)(?:\s+date)?$/i.test(text));
+    if (!item || !batch || !expiry || item.rect.left >= batch.rect.left || batch.rect.left >= expiry.rect.left) continue;
+
+    const rows: ReconstructedRow[] = [];
+    for (const [offset, fragments] of clusters.slice(index + 1).entries()) {
+      const batchLeft = batch.rect.left - 0.015;
+      const expiryLeft = expiry.rect.left - 0.025;
+      const itemParts = fragments.filter(({ rect }) => rect.left < batchLeft && rect.right <= batch.rect.left);
+      const batchParts = fragments.filter(({ rect }) => rect.left >= batchLeft && rect.left < expiryLeft);
+      const hasBatchCode = batchParts.some(({ text }) => /^[A-Z0-9-]*\d[A-Z0-9-]*$/i.test(text));
+      const hasExpiry = fragments.some(({ text, rect }) => rect.left >= expiryLeft &&
+        rect.left <= expiry.rect.left + 0.08 && /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$/.test(text));
+      const itemText = itemParts.sort((a, b) => a.rect.left - b.rect.left).map(({ text }) => text).join(' ');
+      if (isBillSummary(itemText)) break;
+      if (!itemText || (!hasBatchCode && !hasExpiry)) continue;
+      const parsed = parseMedicalBillRow(itemText, true);
+      if (parsed.kind === 'medical_bill') rows.push(buildRow(itemParts, index + offset + 1, 'medical_bill', parsed));
+    }
+    return rows;
+  }
+  return undefined;
+}
+
+function isBillSummary(text: string): boolean {
+  return /^(?:total|sub\s*total|net\s+(?:amount|total)|no\.\s*of\s*items|discount|invoice|bill|gst|tax|qty|batch|expiry|mrp|amount|price|pharmacy|shipping|payment)\b/i.test(text);
+}
+
+function parseMedicalBillRow(rawText: string, fromItemColumn = false): ReturnType<typeof parseRowSemantics> {
+  const text = rawText.replace(/\s+/g, ' ').trim();
   const flags = { hasBrokenDecimal: false, hasMissingLabel: false, hasMissingResultWithUnitOrRange: false };
+  const unparsed = { ...flags, kind: 'generic' as const, label: text };
+  if (!text || isBillSummary(text) || /[?*\ufffd]/.test(text)) return unparsed;
 
-  if (!match || !label || /[?*�]/.test(text) ||
-      /^(?:total|sub\s*total|discount|invoice|bill|gst|tax|qty|batch|expiry|mrp|amount|price|pharmacy|shipping|payment)\b/i.test(label)) {
-    return { ...flags, kind: 'generic', label: text };
+  const item = text.replace(/^\d+[.)]?\s+/, '').replace(/^(?:tab(?:let)?|cap(?:sule)?|syp|syrup|inj(?:ection)?)\.?\s+/i, '');
+  // A number is presented only with its printed unit, never from a batch, quantity, or price column.
+  const match = item.match(/^(.+?)\s+-?\s*(\d+(?:\.\d+)?)\s*(mg|mcg|\u00b5g|\u03bcg|gm|g|iu|units?|ml|%)(\s*\/\s*(?:\d+(?:\.\d+)?\s*)?ml)?(?=[\s/+&-]|$)/i);
+  const labelWithForm = match?.[1] ?? item;
+  const label = labelWithForm.replace(/\s+\d+\.$/, '').replace(/\s+(?:tabs?|tablets?|caps?|capsules?|syp|syrup|inj|injection)\.?$/i, '').trim();
+  if (!/^[A-Za-z][A-Za-z0-9&+'(). /-]{1,100}$/.test(label)) return unparsed;
+
+  if (match && !SUSPECT_LEADING_ZERO.test(match[2]) && !/\d\.$|\d+(?:\.\d+)?\s*(?:mg|mcg|gm|ml|iu)\b/i.test(labelWithForm) &&
+      !/^\s*[/+&-]/.test(item.slice(match[0].length))) {
+    return { ...flags, kind: 'medical_bill', label, medicalTerm: label, value: match[2], unit: match[3] + (match[4] || '') };
   }
-
-  // Multi-ingredient strengths require a separate parser. A partial strength would be misleading.
-  if (/^\s*[/+&-]/.test(text.slice(match[0].length))) {
-    return { ...flags, kind: 'generic', label: text };
+  if (fromItemColumn) {
+    // Preserve name-only invoice entries, including codes such as Q10 or BRAND-24.
+    const printedName = match ? label : item.trim();
+    return { ...flags, kind: 'medical_bill', label: printedName, medicalTerm: label };
   }
-
-  return { ...flags, kind: 'medical_bill', label, medicalTerm: label, value: match[2], unit: match[3] + (match[4] || '') };
+  return unparsed;
 }
 
 function parseRowSemantics(

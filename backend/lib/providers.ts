@@ -55,7 +55,10 @@ export async function explainMedicalTermWithFailover(
   fetchImpl: FetchLike = fetch
 ): Promise<ExplainOutcome> {
   const langName = LANGUAGE_NAMES_ENGLISH[params.targetLanguageCode];
-  const systemRules = params.question ? QUESTION_SYSTEM_RULES : EXPLANATION_SYSTEM_RULES;
+  const baseRules = params.question ? QUESTION_SYSTEM_RULES : EXPLANATION_SYSTEM_RULES;
+  const systemRules = params.contextKind === 'medicine'
+    ? baseRules + '\nIf the exact printed medicine name cannot be identified confidently, say so and suggest checking the package or asking a pharmacist. Do not infer ingredients or uses from a similar name.'
+    : baseRules;
   const userPrompt = params.question
     ? JSON.stringify({ replyLanguage: langName, languageCode: params.targetLanguageCode,
         topicType: params.contextKind, topic: params.term, question: params.question })
