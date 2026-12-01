@@ -1,10 +1,11 @@
 import { expect, it, vi } from 'vitest';
+import { Capacitor } from '@capacitor/core';
 import { speechController } from '../audio/speechController';
 import { SwasthyaOcr } from '../plugins/swasthyaOcr';
 import { NativeMicrophone } from '../plugins/nativeMicrophone';
 import { transcribeAudioSaarasApi } from '../services/apiClient';
 
-vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => true } }));
+vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: vi.fn(() => true) } }));
 vi.mock('../plugins/nativeMicrophone', () => ({
   NativeMicrophone: {
     start: vi.fn().mockResolvedValue(undefined),
@@ -53,4 +54,38 @@ it('reports a silent Android capture without sending audio to the server', async
   await expect(speechController.stopRecordingAndTranscribe('te-IN')).resolves
     .toEqual({ ok: false, error: 'MIC_NO_SIGNAL' });
   expect(transcribeAudioSaarasApi).not.toHaveBeenCalled();
+});
+
+
+it('plays cloud audio after a browser gesture without using a media element', async () => {
+  const source = {
+    buffer: null,
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    onended: null as (() => void) | null,
+    start: vi.fn(() => queueMicrotask(() => source.onended?.())),
+    stop: vi.fn(),
+  };
+  const context = {
+    state: 'suspended',
+    resume: vi.fn(async () => { context.state = 'running'; }),
+    decodeAudioData: vi.fn().mockResolvedValue({}),
+    createBufferSource: vi.fn(() => source),
+    destination: {},
+  };
+  const elementAudio = vi.fn();
+  vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+  vi.stubGlobal('AudioContext', class { constructor() { return context; } });
+  vi.stubGlobal('Audio', elementAudio);
+  try {
+    speechController.unlockWebAudio();
+    await expect(speechController.speak('Fictional medicine strength.', 'te-IN'))
+      .resolves.toEqual({ provider: 'sarvam-bulbul' });
+    expect(context.resume).toHaveBeenCalledOnce();
+    expect(source.start).toHaveBeenCalledOnce();
+    expect(elementAudio).not.toHaveBeenCalled();
+  } finally {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    vi.unstubAllGlobals();
+  }
 });

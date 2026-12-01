@@ -16,6 +16,7 @@ export type VoiceSource = 'sarvam-bulbul' | 'android-tts' | 'web-speech' | 'capt
  *    and native Android TTS immediately.
  */
 class SpeechController {
+  private webAudioContext: AudioContext | null = null;
   private currentAudio: HTMLAudioElement | null = null;
   private playbackAbort: AbortController | null = null;
   private speaking = false;
@@ -103,6 +104,53 @@ class SpeechController {
     if (wasSpeaking && !this.playbackAbort) this.setSpeaking(false);
   }
 
+  unlockWebAudio = (): void => {
+    if (Capacitor.isNativePlatform() || typeof AudioContext === 'undefined') return;
+    try {
+      const context = this.webAudioContext ??= new AudioContext();
+      if (context.state !== 'running') void context.resume().catch(() => {});
+    } catch {
+      // Keep the browser's media-element and device-voice fallbacks available.
+    }
+  };
+
+  private async playDecodedWebAudio(base64: string, signal: AbortSignal): Promise<boolean> {
+    const context = this.webAudioContext;
+    if (!context || context.state !== 'running' || signal.aborted) return false;
+
+    try {
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      const buffer = await context.decodeAudioData(bytes.buffer);
+      if (signal.aborted) return false;
+
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(context.destination);
+      return await new Promise<boolean>((resolve) => {
+        const finish = (played: boolean) => {
+          signal.removeEventListener('abort', stop);
+          source.onended = null;
+          source.disconnect();
+          resolve(played);
+        };
+        const stop = () => {
+          source.stop();
+          finish(false);
+        };
+        source.onended = () => finish(true);
+        signal.addEventListener('abort', stop, { once: true });
+        try {
+          source.start();
+          this.reportSource('sarvam-bulbul');
+        } catch {
+          finish(false);
+        }
+      });
+    } catch {
+      return false;
+    }
+  }
+
   async speak(
     text: string,
     lang: LanguageCode,
@@ -130,7 +178,7 @@ class SpeechController {
           return { provider: 'interrupted' };
         }
         if (bulbul.ok && bulbul.audioBase64) {
-          const played = await this.playBase64Audio(
+          const played = await this.playDecodedWebAudio(bulbul.audioBase64, abortController.signal) || await this.playBase64Audio(
             bulbul.audioBase64,
             bulbul.mimeType || 'audio/wav',
             abortController.signal

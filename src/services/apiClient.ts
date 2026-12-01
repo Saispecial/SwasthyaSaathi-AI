@@ -45,7 +45,7 @@ export function getEffectiveBackendUrl(): string {
   const envUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
   if (envUrl) return envUrl.replace(/\/+$/, '');
   if (Capacitor.isNativePlatform()) {
-    return 'https://10.0.2.2:3443';
+    return 'https://swasthyasaathi-api.vercel.app';
   }
   return 'https://localhost:3443';
 }

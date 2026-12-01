@@ -177,7 +177,11 @@ export function App() {
     const unsubSpeak = speechController.subscribeSpeakingState(setIsSpeaking);
     const unsubVoice = speechController.subscribeVoiceSource(setVoiceSource);
     const unsubDisc = subscribeOutboundDisclosure(setDisclosureKind);
+    window.addEventListener('click', speechController.unlockWebAudio, true);
+    window.addEventListener('keydown', speechController.unlockWebAudio, true);
     return () => {
+      window.removeEventListener('click', speechController.unlockWebAudio, true);
+      window.removeEventListener('keydown', speechController.unlockWebAudio, true);
       unsubSpeak();
       unsubVoice();
       unsubDisc();
@@ -1376,7 +1380,7 @@ export function App() {
               <section className="card-panel" aria-label="Sample demo">
                 <strong>Sample demo</strong>
                 <p>Try a sample lab report or medical bill in your browser.</p>
-                <a href="https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.0-medical-bill-preview/SwasthyaSaathi-AI-medical-bill-debug.apk">Download the Android APK for live scans and photo import</a>
+                <a href="https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.1-medical-bill-voice/SwasthyaSaathi-AI-medical-bill-voice-debug.apk">Download the Android APK for live scans and photo import</a>
               </section>
             )}
             <button id="btn-home-scan-lab" className="journey-action" onClick={() => void enterScanJourney('lab')}>
@@ -1737,7 +1741,14 @@ export function App() {
                     type="button"
                     id="btn-repeat-row"
                     className="choice-btn filled"
-                    onClick={() => void translateVerifyAndSpeakRow(selectedRow, language)}
+                    onClick={() => {
+                      if (termExplanation) {
+                        cancelExplanation();
+                        void speakAndCaption(termExplanation);
+                      } else {
+                        void translateVerifyAndSpeakRow(selectedRow, language);
+                      }
+                    }}
                   >
                     <Volume2 size={17} style={{ display: 'inline', marginRight: 5 }} />
                     {s.repeatReading}
