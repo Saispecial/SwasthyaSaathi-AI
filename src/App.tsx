@@ -156,6 +156,7 @@ export function App() {
   const [simOutageMode, setSimOutageMode] = useState<'none' | 'timeout' | '429'>(
     getRuntimeSimulateGeminiOutage()
   );
+  const [dockerProviders, setDockerProviders] = useState<Awaited<ReturnType<typeof checkBackendHealthApi>>['providers']>();
   const [healthStatus, setHealthStatus] = useState<string>('Not checked');
 
   const s = STRINGS[language];
@@ -187,6 +188,11 @@ export function App() {
       unsubVoice();
       unsubDisc();
     };
+  }, []);
+
+  useEffect(() => {
+    if (import.meta.env.VITE_DOCKER_DEMO !== 'true') return;
+    void checkBackendHealthApi().then(({ providers }) => setDockerProviders(providers));
   }, []);
 
   // Load saved language & backend URL from IndexedDB on startup
@@ -1261,6 +1267,17 @@ export function App() {
             : disclosureKind === 'medical-term'
               ? s.sendingTermBadge
               : s.sendingSelectedTextBadge}
+        </div>
+      )}
+
+      {dockerProviders && (!dockerProviders.sarvamConfigured ||
+        (!dockerProviders.geminiConfigured && !dockerProviders.openRouterConfigured)) && (
+        <div className="disclosure-banner" role="note">
+          <span>
+            {!dockerProviders.sarvamConfigured && 'Sarvam key not set. Type your questions or readings. '}
+            {!dockerProviders.geminiConfigured && !dockerProviders.openRouterConfigured &&
+              'AI explanation key not set. Sample documents and reading history are available.'}
+          </span>
         </div>
       )}
 

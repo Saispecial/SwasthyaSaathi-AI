@@ -13,6 +13,28 @@ Multilingual Android mobile companion (React + TypeScript + Capacitor + custom n
 
 ---
 
+## Run the hackathon demo with Docker
+
+Install [Docker with Compose](https://docs.docker.com/compose/install/). On Windows, start [Docker Desktop with its WSL 2 engine](https://docs.docker.com/desktop/features/wsl/).
+
+From the repository root:
+
+```sh
+docker compose up --build
+```
+
+Open [http://localhost:3000](http://localhost:3000). The container builds the Vite frontend and serves it with the Next.js API on the same port. The first build downloads the base image and npm dependencies.
+
+No API keys or `.env` file are required. Try the built-in lab and medical bill samples, typed readings, and History. The app shows which cloud features are unavailable when their keys are missing. Camera scanning and photo import are available in the Android APK.
+
+Optional runtime variables are `SARVAM_API_KEY` for cloud voice and translation, `GEMINI_API_KEY` for AI explanations, and `OPENROUTER_API_KEY` for the fallback provider. See [backend/.env.example](backend/.env.example) for placeholders. Export the keys in your shell or use `docker compose --env-file /path/to/private.env up --build` with a private file outside the repository. Compose passes these keys only to the running container.
+
+To stop the demo, run:
+
+```sh
+docker compose down
+```
+
 ## Deploying the Backend to Vercel (Recommended)
 
 `backend/` is a stateless Next.js 15 App Router API service (`/api/health`, `/api/stt`, `/api/translate`, `/api/tts`, `/api/explain`) that provides automatic HTTPS on Vercel and keeps all provider keys server-side.
