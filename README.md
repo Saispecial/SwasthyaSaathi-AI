@@ -5,7 +5,7 @@ Multilingual Android mobile companion (React + TypeScript + Capacitor + custom n
 ## Deliverables
 
 - **Hackathon web demo:** [Open SwasthyaSaathi AI](https://swasthyasaathi-web.vercel.app). The browser uses built-in lab report and medical bill samples and supports typed readings and History.
-- **Installable Android APK:** [Download the Android APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.4-bill-table-preview/SwasthyaSaathi-AI-bill-table-debug.apk) (debug preview with camera and gallery import)
+- **Installable Android APK:** [Download the Android APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.5-clean-header-preview/SwasthyaSaathi-AI-clean-header-debug.apk) (debug preview with camera and gallery import)
 - **Patient & Tester User Guide:** [USER_GUIDE.md](USER_GUIDE.md)
 - **Printable Verification Fixtures:** [test-fixtures/printable-test-sheets.html](test-fixtures/printable-test-sheets.html), [two-row-lab-report.svg](test-fixtures/two-row-lab-report.svg), [fictional-prescription.svg](test-fixtures/fictional-prescription.svg), [obscured-decimal-lab-report.svg](test-fixtures/obscured-decimal-lab-report.svg)
 - **Native Android Plugin:** [SwasthyaOcrPlugin.java](android/app/src/main/java/in/swasthyasaathi/ai/SwasthyaOcrPlugin.java)
@@ -48,9 +48,7 @@ docker compose down
    - `OPENROUTER_API_KEY` *(Optional)* — Single-retry fallback (`nvidia/nemotron-3.5-super-vl:free`) used **once** if Gemini times out or returns HTTP `429`/`503`
    - `ALLOWED_ORIGINS` *(Optional)* — Comma-separated extra CORS origins (`https://localhost` and `capacitor://localhost` for the Android APK are already allowed by default)
 3. Verify deployment by opening `https://<your-project>.vercel.app/api/health`.
-4. **Connect the APK to Vercel (two ways):**
-   - **Instant (no rebuild needed):** Open the installed APK, tap **`HTTPS`** in the top-right bar, enter `https://<your-project>.vercel.app`, and tap **Apply**.
-   - **Baked into a fresh APK build:** Create root `.env` with `VITE_API_BASE_URL=https://<your-project>.vercel.app`, then rebuild the APK using the commands below.
+4. **Configure a custom backend when building the APK.** Set `VITE_API_BASE_URL=https://<your-project>.vercel.app` in the root `.env`, then build the APK. Manual service settings are available in development mode.
 
 ---
 

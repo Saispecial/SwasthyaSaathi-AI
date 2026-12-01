@@ -1240,15 +1240,17 @@ export function App() {
             <Globe size={15} style={{ display: 'inline', marginRight: 5 }} />
             {SUPPORTED_LANGUAGES.find((l) => l.code === language)?.nativeName}
           </button>
-          <button
-            type="button"
-            id="btn-backend-settings"
-            className="pill-btn"
-            aria-label="Service settings"
-            onClick={() => setShowSettingsSheet((v) => !v)}
-          >
-            HTTPS
-          </button>
+          {import.meta.env.DEV && (
+            <button
+              type="button"
+              id="btn-backend-settings"
+              className="pill-btn"
+              aria-label="Service settings"
+              onClick={() => setShowSettingsSheet((v) => !v)}
+            >
+              HTTPS
+            </button>
+          )}
         </div>
       </header>
 
@@ -1282,7 +1284,7 @@ export function App() {
       )}
 
       {/* Backend / Test Diagnostics Sheet */}
-      {showSettingsSheet && (
+      {import.meta.env.DEV && showSettingsSheet && (
         <section className="card-panel" style={{ margin: '10px 14px 0' }}>
           <h2 style={{ margin: '0 0 8px', fontSize: '1rem' }}>HTTPS Backend & Resilience Settings</h2>
           <label style={{ display: 'block', fontSize: '0.88rem', marginBottom: 6 }}>
@@ -1411,7 +1413,7 @@ export function App() {
               <section className="card-panel" aria-label="Sample demo">
                 <strong>Sample demo</strong>
                 <p>Try a sample lab report or medical bill in your browser.</p>
-                <a href="https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.3-ask-question-preview/SwasthyaSaathi-AI-ask-question-debug.apk">Download the Android APK for live scans and photo import</a>
+                <a href="https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.5-clean-header-preview/SwasthyaSaathi-AI-clean-header-debug.apk">Download the Android APK for live scans and photo import</a>
               </section>
             )}
             <button id="btn-home-scan-lab" className="journey-action" onClick={() => void enterScanJourney('lab')}>

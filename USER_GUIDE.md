@@ -2,12 +2,11 @@
 
 ## 1. Install the APK on Any Android Phone (No ADB Needed)
 
-1. [Download the Medical Bill preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.4-bill-table-preview/SwasthyaSaathi-AI-bill-table-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
+1. [Download the Medical Bill preview APK](https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.5-clean-header-preview/SwasthyaSaathi-AI-clean-header-debug.apk) on your Android phone (Android 7.0 / API 24 or newer).
 2. Tap the `.apk` file on your phone and allow **Install unknown apps** if prompted.
 3. Open **SwasthyaSaathi AI**.
 
-> **Tip — Point the Existing APK to Your Live Vercel Backend Without Rebuilding:**
-> Tap the **`HTTPS`** button in the top-right bar of the app, enter your Vercel URL (for example `https://swasthyasaathi-api.vercel.app`), and tap **Apply**. The app saves that URL locally on your phone and immediately tests connectivity against `/api/health`.
+The published APK uses the SwasthyaSaathi HTTPS service for voice and explanations.
 
 ---
 
