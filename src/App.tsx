@@ -74,7 +74,7 @@ import {
 
 import { journeyCopy } from './i18n/journeyCopy';
 import { speechRetry } from './i18n/speechRetry';
-import { galleryCopy } from './i18n/galleryCopy';
+import { galleryCopy, questionPrivacyCopy } from './i18n/galleryCopy';
 import { findQuestionRow, prepareGalleryPhoto, readGalleryDocument } from './ocr/galleryDocument';
 
 function pagePrompt(text: string): string {
@@ -100,6 +100,7 @@ export function App() {
   const [micIssue, setMicIssue] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [holdRecordingActive, setHoldRecordingActive] = useState(false);
+  const [questionTarget, setQuestionTarget] = useState<{ rowId: string; generation: number } | null>(null);
   const [disclosureKind, setDisclosureKind] = useState<OutboundDisclosureKind>(null);
 
   const [cameraPermission, setCameraPermission] = useState<'granted' | 'denied' | 'prompt'>('prompt');
@@ -270,6 +271,7 @@ export function App() {
   }, []);
 
   const translateVerifyAndSpeakRow = useCallback(async (row: ReconstructedRow, targetLang: LanguageCode) => {
+    setQuestionTarget(null);
     cancelExplanation();
     const abort = new AbortController();
     rowAbortRef.current = abort;
@@ -751,8 +753,9 @@ export function App() {
     ]
   );
 
-  const handleExplainTerm = useCallback(async (row = selectedRow) => {
+  const handleExplainTerm = useCallback(async (row = selectedRow, question?: string) => {
     if (!row) return;
+    setQuestionTarget(null);
     await speechController.interruptPlayback();
 
     const myEpoch = ++rowEpochRef.current;
@@ -773,6 +776,7 @@ export function App() {
     const res = await explainTermGeminiApi({
       term,
       contextKind,
+      ...(question ? { question } : {}),
       targetLanguageCode: language,
       signal: abort.signal,
     });
@@ -789,7 +793,7 @@ export function App() {
       await speakAndCaption(res.explanation);
     } else if (res.error !== 'ABORTED') {
       // Retain selected row and offer repeat!
-      setExplainFailed(true);
+      setExplainFailed(!question);
       setTermExplanation('');
       await speakAndCaption(s.explainUnavailable);
     }
@@ -918,6 +922,12 @@ export function App() {
             label: s.measurementNames[type], command: { type: 'delegate_to_measurement', utterance: type } as const,
           })) : []),
       ]);
+      if (rawText.trim() && screen === 'scan' && selectedRow && questionTarget?.rowId === selectedRow.id &&
+          questionTarget.generation === scanGeneration.current) {
+        const row = findQuestionRow(rawText, documentRows ?? [selectedRow]) ?? selectedRow;
+        await handleExplainTerm(row, rawText.trim());
+        return;
+      }
       const cmd = selectedAction ?? classifyUtteranceCommand(rawText, screen);
       const namedRow = screen === 'scan' && documentRows ? findQuestionRow(rawText, documentRows) : undefined;
       const galleryReading = namedRow ?? selectedRow;
@@ -1024,6 +1034,7 @@ export function App() {
       language,
       pendingBelowRow,
       processMeasurementInput,
+      questionTarget,
       s,
       screen,
       selectedRow,
@@ -1238,10 +1249,12 @@ export function App() {
       {/* Privacy & Data Leaving Phone Disclosure */}
       <div className="disclosure-banner" role="note">
         <ShieldCheck size={18} style={{ flexShrink: 0 }} />
-        <span>{s.privacyNotice}</span>
+        <span>{(screen === 'scan' && questionTarget?.rowId === selectedRow?.id &&
+          questionTarget?.generation === scanGeneration.current) || disclosureKind === 'question'
+          ? questionPrivacyCopy[language] : s.privacyNotice}</span>
       </div>
 
-      {disclosureKind && (
+      {disclosureKind && disclosureKind !== 'question' && (
         <div className="disclosure-live-pill" role="status">
           {disclosureKind === 'audio'
             ? s.sendingAudioBadge
@@ -1381,7 +1394,7 @@ export function App() {
               <section className="card-panel" aria-label="Sample demo">
                 <strong>Sample demo</strong>
                 <p>Try a sample lab report or medical bill in your browser.</p>
-                <a href="https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.1-medical-bill-voice/SwasthyaSaathi-AI-medical-bill-voice-debug.apk">Download the Android APK for live scans and photo import</a>
+                <a href="https://github.com/Saispecial/SwasthyaSaathi-AI/releases/download/v1.0.3-ask-question-preview/SwasthyaSaathi-AI-ask-question-debug.apk">Download the Android APK for live scans and photo import</a>
               </section>
             )}
             <button id="btn-home-scan-lab" className="journey-action" onClick={() => void enterScanJourney('lab')}>
@@ -1718,9 +1731,11 @@ export function App() {
 
                 <div className="action-grid-2" style={{ marginTop: 12 }}>
                   <button className="choice-btn filled" onClick={cancelExplanation}><Pause size={16} /> {ui.pause}</button>
-                  <button className="choice-btn" onClick={() => {
+                  <button id="btn-ask-question" className="choice-btn" onClick={() => {
                     cancelExplanation();
+                    setQuestionTarget({ rowId: selectedRow.id, generation: scanGeneration.current });
                     inputRef.current?.focus();
+                    inputRef.current?.select();
                   }}><MessageCircle size={16} /> {ui.ask}</button>
                   <button
                     type="button"

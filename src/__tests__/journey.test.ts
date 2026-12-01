@@ -296,3 +296,34 @@ it('reads back corrected 120/82 and saves one history entry after a duplicate co
   expect(await listSavedMeasurements()).toHaveLength(1);
   expect(host.querySelector('#history-value-0')?.textContent).toMatch(/120\/82/);
 });
+
+
+it('sends the full Hindi-English question from typing and dictation and keeps the definition separate', async () => {
+  await mount();
+  await typeReading('Hindi');
+  native.capture.mockResolvedValueOnce(capture('Hemoglobin 12.4 g/dL 12.0 - 16.0'));
+  await enterScan('#btn-home-scan-lab');
+  await click('#btn-capture-line');
+  const question = 'Hemoglobin \u0915\u0947 \u0932\u093f\u090f food choices \u0915\u094d\u092f\u093e \u0939\u0948\u0902?';
+  const answer = '\u0905\u092a\u0928\u0947 \u0921\u0949\u0915\u094d\u091f\u0930 \u0938\u0947 \u092a\u0942\u091b\u0947\u0902\u0964';
+
+  await click('#btn-ask-question');
+  native.explain.mockResolvedValueOnce({ ok: true, explanation: answer });
+  await typeReading(question);
+  expect(native.explain).toHaveBeenLastCalledWith(expect.objectContaining({
+    term: 'Hemoglobin', question, contextKind: 'lab_test', targetLanguageCode: 'hi-IN',
+  }));
+  expect(host.querySelector('#term-explanation-output')?.textContent).toBe(answer);
+  expect(native.speak).toHaveBeenLastCalledWith(answer, 'hi-IN');
+
+  await click('#btn-ask-question');
+  vi.mocked(NativeMicrophone.recognitionAvailable).mockResolvedValueOnce({ available: true });
+  vi.mocked(NativeMicrophone.recognize).mockResolvedValueOnce({ transcript: question });
+  await click('#btn-dock-mic');
+  expect(native.explain).toHaveBeenLastCalledWith(expect.objectContaining({ question, targetLanguageCode: 'hi-IN' }));
+
+  await click('#btn-explain-term');
+  expect(native.explain).toHaveBeenLastCalledWith({
+    term: 'Hemoglobin', contextKind: 'lab_test', targetLanguageCode: 'hi-IN', signal: expect.any(AbortSignal),
+  });
+});

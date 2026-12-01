@@ -93,3 +93,23 @@ test('Gemini uses its output budget for complete short replies and rejects trunc
   assert.equal(outcome.errorCode, 'GEMINI_INCOMPLETE');
   assert.equal(outcome.explanation, undefined);
 });
+
+
+test('Gemini receives the actual question and requested reply language in question mode', async (t) => {
+  const original = { ...process.env };
+  t.after(() => { process.env = original; });
+  process.env.GEMINI_API_KEY = 'test-gemini';
+  delete process.env.SIMULATE_GEMINI_OUTAGE;
+  const question = 'Hemoglobin \u0915\u0947 \u0932\u093f\u090f food choices \u0915\u094d\u092f\u093e \u0939\u0948\u0902?';
+  const result = await explainMedicalTermWithFailover({ ...params, question }, async (_url, init) => {
+    const { contents, systemInstruction } = JSON.parse(init.body);
+    assert.deepEqual(JSON.parse(contents[0].parts[0].text), {
+      replyLanguage: 'Hindi', languageCode: 'hi-IN', topicType: 'lab_test',
+      topic: 'Hemoglobin', question,
+    });
+    assert.match(systemInstruction.parts[0].text, /Answer the actual health-literacy question/);
+    assert.match(systemInstruction.parts[0].text, /NEVER interpret any personal test number/);
+    return Response.json({ candidates: [{ content: { parts: [{ text: explanation }] } }] });
+  });
+  assert.equal(result.provider, 'gemini');
+});

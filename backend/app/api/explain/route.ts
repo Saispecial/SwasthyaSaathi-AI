@@ -12,6 +12,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       term?: unknown;
+      question?: unknown;
       contextKind?: unknown;
       targetLanguageCode?: unknown;
     };
@@ -24,6 +25,11 @@ export async function POST(req: NextRequest) {
       return jsonNoStore(req, '/api/explain', startedAt, { error: 'UNSUPPORTED_LANGUAGE' }, 400);
     }
 
+    const question = typeof body.question === 'string' ? body.question.trim() : '';
+    if (body.question !== undefined && (!question || question.length > 800)) {
+      return jsonNoStore(req, '/api/explain', startedAt, { error: 'INVALID_QUESTION' }, 400);
+    }
+
     const contextKind = body.contextKind === 'medicine' ? 'medicine' : 'lab_test';
     const simHeader =
       process.env.ALLOW_TEST_SIMULATION === 'true'
@@ -34,6 +40,7 @@ export async function POST(req: NextRequest) {
 
     const outcome = await explainMedicalTermWithFailover({
       term,
+      question: question || undefined,
       contextKind,
       targetLanguageCode: body.targetLanguageCode,
       simulateGeminiFailure,

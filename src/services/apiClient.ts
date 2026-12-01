@@ -1,7 +1,7 @@
 ﻿import { Capacitor } from '@capacitor/core';
 import type { LanguageCode } from '../i18n/languages';
 
-export type OutboundDisclosureKind = 'audio' | 'selected-text' | 'medical-term' | null;
+export type OutboundDisclosureKind = 'audio' | 'selected-text' | 'medical-term' | 'question' | null;
 
 type DisclosureListener = (kind: OutboundDisclosureKind) => void;
 const disclosureListeners = new Set<DisclosureListener>();
@@ -188,6 +188,7 @@ export async function transcribeAudioSaarasApi(params: {
 
 export async function explainTermGeminiApi(params: {
   term: string;
+  question?: string;
   contextKind: 'lab_test' | 'medicine';
   targetLanguageCode: LanguageCode;
   signal?: AbortSignal;
@@ -198,7 +199,7 @@ export async function explainTermGeminiApi(params: {
   triedFallback?: boolean;
   error?: string;
 }> {
-  return withDisclosure('medical-term', async () => {
+  return withDisclosure(params.question ? 'question' : 'medical-term', async () => {
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -212,6 +213,7 @@ export async function explainTermGeminiApi(params: {
         headers,
         body: JSON.stringify({
           term: params.term,
+          question: params.question,
           contextKind: params.contextKind,
           targetLanguageCode: params.targetLanguageCode,
         }),
