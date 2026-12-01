@@ -9,6 +9,8 @@ import android.os.Looper;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.ImageFormat;
+import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -19,6 +21,9 @@ import androidx.coordinatorlayout.widget.CoordinatorLayout;
 
 import androidx.annotation.NonNull;
 import androidx.camera.core.CameraSelector;
+import androidx.camera.core.ImageCapture;
+import androidx.camera.core.ImageCaptureException;
+import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
@@ -41,6 +46,7 @@ import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -65,6 +71,7 @@ import java.util.concurrent.Executors;
 public class SwasthyaOcrPlugin extends Plugin {
 
     private PreviewView previewView;
+    private ImageCapture stillCapture;
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
     private ProcessCameraProvider cameraProvider;
     private final Handler cameraHandler = new Handler(Looper.getMainLooper());
@@ -221,7 +228,15 @@ public class SwasthyaOcrPlugin extends Plugin {
                         if (!cameraProvider.hasCamera(selector)) throw new IllegalStateException();
                         Preview preview = new Preview.Builder().build();
                         preview.setSurfaceProvider(view.getSurfaceProvider());
-                        cameraProvider.bindToLifecycle(getActivity(), selector, preview);
+                        ImageCapture capture = new ImageCapture.Builder()
+                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build();
+                        try {
+                            cameraProvider.bindToLifecycle(getActivity(), selector, preview, capture);
+                            stillCapture = capture;
+                        } catch (IllegalArgumentException unsupportedCombination) {
+                            cameraProvider.unbindAll();
+                            cameraProvider.bindToLifecycle(getActivity(), selector, preview);
+                        }
                     } catch (Exception error) {
                         failPreview(call);
                     }
@@ -255,6 +270,7 @@ public class SwasthyaOcrPlugin extends Plugin {
             pendingPreview.reject("CAMERA_STOPPED");
             pendingPreview = null;
         }
+        stillCapture = null;
         if (cameraProvider != null) cameraProvider.unbindAll();
         if (previewView != null) {
             previewView.getPreviewStreamState().removeObservers(getActivity());
@@ -272,7 +288,60 @@ public class SwasthyaOcrPlugin extends Plugin {
     public void captureFrameAndRecognize(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             PreviewView view = previewView;
-            capturePreviewBitmap(view, call, 5);
+            ImageCapture capture = stillCapture;
+            if (view == null || capture == null) {
+                capturePreviewBitmap(view, call, 5);
+                return;
+            }
+            if (view.getDisplay() != null) capture.setTargetRotation(view.getDisplay().getRotation());
+            capture.takePicture(imageExecutor, new ImageCapture.OnImageCapturedCallback() {
+                @Override
+                public void onCaptureSuccess(@NonNull ImageProxy image) {
+                    Bitmap bitmap = null;
+                    try {
+                        if (image.getFormat() == ImageFormat.JPEG) {
+                            ByteBuffer buffer = image.getPlanes()[0].getBuffer();
+                            byte[] bytes = new byte[buffer.remaining()];
+                            buffer.get(bytes);
+                            BitmapFactory.Options options = new BitmapFactory.Options();
+                            options.inSampleSize = Math.max(image.getWidth(), image.getHeight()) > 4800 ? 2 : 1;
+                            bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                            int rotation = image.getImageInfo().getRotationDegrees();
+                            if (bitmap != null && rotation != 0) {
+                                Matrix transform = new Matrix();
+                                transform.postRotate(rotation);
+                                Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0,
+                                    bitmap.getWidth(), bitmap.getHeight(), transform, true);
+                                if (rotated != bitmap) bitmap.recycle();
+                                bitmap = rotated;
+                            }
+                        }
+                    } catch (RuntimeException decodeError) {
+                        if (bitmap != null) bitmap.recycle();
+                        bitmap = null;
+                    } finally {
+                        image.close();
+                    }
+                    final Bitmap frame = bitmap;
+                    cameraHandler.post(() -> {
+                        if (view != previewView) {
+                            if (frame != null) frame.recycle();
+                            call.reject("CAMERA_STOPPED");
+                        } else if (frame == null) {
+                            capturePreviewBitmap(view, call, 5);
+                        } else {
+                            stopCameraInternal();
+                            imageExecutor.execute(() -> runBundledMlKitOnBitmap(frame,
+                                call.getDouble("guideNormalizedY", 0.45), call));
+                        }
+                    });
+                }
+
+                @Override
+                public void onError(@NonNull ImageCaptureException error) {
+                    cameraHandler.post(() -> capturePreviewBitmap(view, call, 5));
+                }
+            });
         });
     }
 

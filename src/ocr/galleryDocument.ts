@@ -11,7 +11,7 @@ export async function prepareGalleryPhoto(file: File): Promise<string> {
     image.src = url;
     await image.decode();
     if (!image.naturalWidth || !image.naturalHeight) throw new Error('Empty photo');
-    const scale = Math.min(1, 2200 / Math.max(image.naturalWidth, image.naturalHeight));
+    const scale = Math.min(1, 3000 / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -35,7 +35,8 @@ export function readGalleryDocument(capture: NativeOcrCaptureResult, kind: 'lab'
     Boolean(row.value && row.label) &&
     validateSingleSelectedRow(row, capture.guideGlareRatio, allRows).status === 'matched_single'
   );
-  return { allRows, readable, skipped: candidates.length - readable.length };
+  const uncertain = candidates.filter((row) => !readable.includes(row));
+  return { readable, uncertain };
 }
 
 function normalized(text: string): string {

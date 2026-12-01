@@ -16,6 +16,7 @@ export interface ReconstructedRow {
   value?: string;
   unit?: string;
   range?: string;
+  hasUnclearRange?: boolean;
   medicalTerm?: string;
   minConfidence: number;
   hasBrokenDecimal: boolean;
@@ -97,27 +98,44 @@ export function reconstructRowsFromCapture(capture: NativeOcrCaptureResult, docu
     .map((l) => l.angle || 0)
     .filter((a) => Number.isFinite(a) && Math.abs(a) <= 15);
   const medianAngleDeg = angles.length > 0 ? median(angles) : 0;
-  const skewSlope = Math.tan((medianAngleDeg * Math.PI) / 180);
+  const skewSlope = Math.tan((medianAngleDeg * Math.PI) / 180) *
+    Math.max(1, transformParams.viewportWidth) / Math.max(1, transformParams.viewportHeight);
 
   const fragments: MappedFragment[] = [];
 
   for (const line of capture.lines) {
-    const rect = mapOcrBoxThroughCameraTransform(line.box, transformParams);
-    if (!line.text.trim() || rect.height <= 0) continue;
-    const centerX = (rect.left + rect.right) / 2;
-    const deskewedCenterY = rect.centerY - (centerX - 0.5) * skewSlope;
-    const elemConfidences = (line.elements || []).map((e: NativeOcrElement) => e.confidence);
-    const minElemConf =
-      elemConfidences.length > 0
-        ? Math.min(line.confidence ?? 0.9, ...elemConfidences)
-        : (line.confidence ?? 0.9);
+    const lineRect = mapOcrBoxThroughCameraTransform(line.box, transformParams);
+    if (!line.text.trim() || lineRect.height <= 0 || lineRect.width <= 0) continue;
+    const elements = (line.elements || []).filter((element) => element.text.trim())
+      .sort((a, b) => a.box.left - b.box.left);
+    // Use word geometry when the recognizer returns an entire table row as one line.
+    const cells: NativeOcrElement[][] = [];
+    const minGap = Math.max(capture.imageWidth * 0.009, (line.box.bottom - line.box.top) * 0.75);
+    for (const element of elements) {
+      const cell = cells.at(-1);
+      if (!cell || element.box.left - cell[cell.length - 1].box.right > minGap) {
+        cells.push([element]);
+      } else {
+        cell.push(element);
+      }
+    }
+    const pieces = cells.length > 1 ? cells.map((cell) => ({
+      text: cell.map((element) => element.text).join(' '),
+      conf: Math.min(...cell.map((element) => element.confidence)),
+      rect: mapOcrBoxThroughCameraTransform({
+        left: cell[0].box.left, right: Math.max(...cell.map(({ box }) => box.right)),
+        top: Math.min(...cell.map(({ box }) => box.top)), bottom: Math.max(...cell.map(({ box }) => box.bottom)),
+      }, transformParams),
+    })) : [{
+      text: line.text.trim(), rect: lineRect,
+      conf: Math.min(line.confidence ?? 0.9, ...elements.map((element) => element.confidence)),
+    }];
 
-    fragments.push({
-      text: line.text.trim(),
-      confidence: minElemConf,
-      rect,
-      deskewedCenterY,
-    });
+    for (const { text, conf, rect } of pieces) {
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const centerX = (rect.left + rect.right) / 2;
+      fragments.push({ text, confidence: conf, rect, deskewedCenterY: rect.centerY - (centerX - 0.5) * skewSlope });
+    }
   }
 
   if (fragments.length === 0) return [];
@@ -126,7 +144,7 @@ export function reconstructRowsFromCapture(capture: NativeOcrCaptureResult, docu
 
   const medianHeight = median(fragments.map((f) => f.rect.height)) || 0.03;
   // Vertical tolerance groups separate horizontal columns on the same printed line
-  const rowMergeThreshold = Math.max(0.012, medianHeight * 0.58);
+  const rowMergeThreshold = Math.max(2 / Math.max(1, transformParams.viewportHeight), medianHeight * 0.55);
 
   const clusters: MappedFragment[][] = [];
   for (const frag of fragments) {
@@ -144,46 +162,116 @@ export function reconstructRowsFromCapture(capture: NativeOcrCaptureResult, docu
     }
   }
 
-  return clusters.map((cluster, idx) => {
-    // Sort column fragments strictly left-to-right
-    cluster.sort((a, b) => a.rect.left - b.rect.left);
+  if (documentKind === 'lab') {
+    const table = reconstructLabTable(clusters, medianHeight);
+    if (table) return table;
+  }
+  return clusters.map((cluster, idx) => buildRow(cluster, idx, documentKind));
+}
 
-    const left = Math.min(...cluster.map((c) => c.rect.left));
-    const right = Math.max(...cluster.map((c) => c.rect.right));
-    const top = Math.min(...cluster.map((c) => c.rect.top));
-    const bottom = Math.max(...cluster.map((c) => c.rect.bottom));
+function buildRow(
+  cluster: MappedFragment[],
+  idx: number,
+  documentKind?: ReconstructedRow['kind'],
+  fields?: ReturnType<typeof parseRowSemantics>,
+  required?: MappedFragment[],
+): ReconstructedRow {
+  // Sort column fragments strictly left-to-right
+  cluster.sort((a, b) => a.rect.left - b.rect.left);
 
-    const columns = splitIntoFineColumns(cluster);
-    const rawText = columns.join('  ');
-    const minConfidence = Math.min(...cluster.map((c) => c.confidence));
+  const left = Math.min(...cluster.map((c) => c.rect.left));
+  const right = Math.max(...cluster.map((c) => c.rect.right));
+  const top = Math.min(...cluster.map((c) => c.rect.top));
+  const bottom = Math.max(...cluster.map((c) => c.rect.bottom));
 
-    const parsed = documentKind === 'medical_bill' ? parseMedicalBillRow(rawText) : parseRowSemantics(columns, rawText);
+  const columns = splitIntoFineColumns(cluster);
+  const rawText = columns.join('  ');
+  const minConfidence = Math.min(...(required ?? cluster).map((c) => c.confidence));
 
-    return {
-      id: `row-${idx}`,
-      index: idx,
-      rect: {
-        left,
-        top,
-        right,
-        bottom,
-        width: right - left,
-        height: bottom - top,
-        centerY: (top + bottom) / 2,
-      },
-      rawText,
-      columns,
-      kind: parsed.kind,
-      label: parsed.label,
-      value: parsed.value,
-      unit: parsed.unit,
-      range: parsed.range,
-      medicalTerm: parsed.medicalTerm,
-      minConfidence,
-      hasBrokenDecimal: parsed.hasBrokenDecimal,
-      hasMissingLabel: parsed.hasMissingLabel,
-      hasMissingResultWithUnitOrRange: parsed.hasMissingResultWithUnitOrRange,
-    };
+  const parsed = fields ?? (documentKind === 'medical_bill' ? parseMedicalBillRow(rawText) : parseRowSemantics(columns, rawText));
+
+  return {
+    id: `row-${idx}`,
+    index: idx,
+    rect: {
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+      centerY: (top + bottom) / 2,
+    },
+    rawText,
+    columns,
+    kind: parsed.kind,
+    label: parsed.label,
+    value: parsed.value,
+    unit: parsed.unit,
+    range: parsed.range,
+    hasUnclearRange: parsed.hasUnclearRange,
+    medicalTerm: parsed.medicalTerm,
+    minConfidence,
+    hasBrokenDecimal: parsed.hasBrokenDecimal,
+    hasMissingLabel: parsed.hasMissingLabel,
+    hasMissingResultWithUnitOrRange: parsed.hasMissingResultWithUnitOrRange,
+  };
+}
+
+const EXACT_VALUE = /^(\d+(?:\.\d+)?|[<>]=?\s*\d+(?:\.\d+)?)(?:\s*([A-Za-z%µμ/^0-9]+))?$/i;
+const SUSPECT_LEADING_ZERO = /^0\d/;
+const PRINTED_RANGE = /^(?:\d+(?:\.\d+)?\s*(?:-|–|to|\s)\s*\d+(?:\.\d+)?|(?:[<>]=?|up\s*to)\s*\d+(?:\.\d+)?)$/i;
+
+function reconstructLabTable(clusters: MappedFragment[][], lineHeight: number): ReconstructedRow[] | undefined {
+  for (const [index, row] of clusters.entries()) {
+    const name = row.find(({ text }) => /\b(?:investigation(?:\s+name)?|test(?:\s+name)?|parameter|analyte)\b/i.test(text));
+    const result = row.find(({ text }) => /^(?:result(?:\s+value)?|observed\s+value)$/i.test(text));
+    const reference = row.find(({ text }) => /^(?:default\s+value|reference(?:\s+(?:range|value))?|normal\s+range|biological\s+reference(?:\s+range)?)$/i.test(text));
+    if (name && result && reference && name.rect.left < result.rect.left && result.rect.left < reference.rect.left) {
+      return readLabTableRows(clusters.slice(index + 1), name.rect.left, result.rect.left, reference.rect.left, lineHeight);
+    }
+  }
+  return undefined;
+}
+
+function readLabTableRows(
+  clusters: MappedFragment[][], nameLeft: number, resultLeft: number, referenceLeft: number, lineHeight: number
+): ReconstructedRow[] {
+  const rows = clusters.map((parts) => {
+    const names = parts.filter(({ rect }) => rect.left >= nameLeft - 0.025 && rect.left < resultLeft - 0.025);
+    const results = parts.filter(({ rect }) => rect.left >= resultLeft - 0.025 && rect.left < referenceLeft - 0.025);
+    const references = parts.filter(({ rect }) => rect.left >= referenceLeft - 0.025);
+    return { names, results, references, y: parts[0].deskewedCenterY, continuation: [] as MappedFragment[] };
+  });
+
+  for (const [index, row] of rows.entries()) {
+    if (row.results.length || row.references.length || !row.names.length) continue;
+    const neighbors = [rows[index - 1], rows[index + 1]].filter((neighbor) =>
+      neighbor?.results.length && Math.abs(neighbor.y - row.y) <= lineHeight * 1.55
+    );
+    if (neighbors.length === 1) neighbors[0].continuation.push(...row.names);
+  }
+
+  return rows.flatMap((row, index) => {
+    if (!row.results.length && (!row.names.length || !row.references.length)) return [];
+    const names = [...row.names, ...row.continuation].sort((a, b) => a.deskewedCenterY - b.deskewedCenterY || a.rect.left - b.rect.left);
+    const label = names.map(({ text }) => text).join(' ').replace(/^\d{1,4}[/-]\d{1,2}[/-]\d{2,4}\s*/, '');
+    const hasLabel = /[A-Za-z]/.test(label) && !/^\([^)]*\)$/.test(label);
+    const resultText = row.results.sort((a, b) => a.rect.left - b.rect.left).map(({ text }) => text).join(' ');
+    const referenceText = row.references.sort((a, b) => a.rect.left - b.rect.left).map(({ text }) => text).join(' ');
+    const valueMatch = resultText.match(EXACT_VALUE);
+    const unit = valueMatch?.[2];
+    const value = valueMatch && (!unit || KNOWN_UNITS_REGEX.test(unit)) ? valueMatch[1] : undefined;
+    const range = PRINTED_RANGE.test(referenceText) && row.references.every(({ confidence }) => confidence >= 0.65)
+      ? referenceText : undefined;
+    return [buildRow([...names, ...row.results, ...row.references], index, 'lab', {
+      kind: 'lab', label: hasLabel ? label : '', medicalTerm: hasLabel ? label : undefined,
+      value, unit: value ? unit : undefined, range,
+      hasUnclearRange: Boolean(referenceText && !range && !/^[-\u2013\u2014]$/.test(referenceText)),
+      hasBrokenDecimal: Boolean(value && SUSPECT_LEADING_ZERO.test(value)),
+      hasMissingLabel: !hasLabel,
+      hasMissingResultWithUnitOrRange: !value,
+    }, [...names, ...row.results])];
   });
 }
 
@@ -229,6 +317,7 @@ function parseRowSemantics(
   value?: string;
   unit?: string;
   range?: string;
+  hasUnclearRange?: boolean;
   medicalTerm?: string;
   hasBrokenDecimal: boolean;
   hasMissingLabel: boolean;
@@ -282,7 +371,7 @@ function parseRowSemantics(
     const candidateUnit = (m[3] || '').trim();
     const candidateRange = (m[4] || '').trim();
 
-    if (candidateUnit || candidateRange || columns.length >= 2) {
+    if ((!candidateUnit || KNOWN_UNITS_REGEX.test(candidateUnit)) && (candidateUnit || candidateRange || columns.length >= 2)) {
       return {
         kind: 'lab',
         label: candidateLabel,
@@ -290,7 +379,7 @@ function parseRowSemantics(
         unit: candidateUnit || undefined,
         range: candidateRange || undefined,
         medicalTerm: candidateLabel,
-        hasBrokenDecimal: hasBrokenDecimal || BROKEN_DECIMAL_REGEX.test(candidateValue),
+        hasBrokenDecimal: hasBrokenDecimal || BROKEN_DECIMAL_REGEX.test(candidateValue) || SUSPECT_LEADING_ZERO.test(candidateValue),
         hasMissingLabel: false,
         hasMissingResultWithUnitOrRange: false,
       };
@@ -345,8 +434,10 @@ function parseRowSemantics(
       foundUnit = col;
     } else if (!foundVal && /^(\d+(?:\.\d+)?|\d+\.|\.\d+)$/.test(col)) {
       foundVal = col;
-    } else {
+    } else if (!foundVal && /[A-Za-z]/.test(col) && !/^\([^)]*\)$/.test(col)) {
       labelParts.push(col);
+    } else if (col !== '-' && col !== '\u2014') {
+      return { kind: 'lab', label: labelParts.join(' '), hasBrokenDecimal, hasMissingLabel: !labelParts.length, hasMissingResultWithUnitOrRange: true };
     }
   }
 
@@ -385,7 +476,7 @@ function parseRowSemantics(
       unit: foundUnit,
       range: foundRange,
       medicalTerm: lbl,
-      hasBrokenDecimal: hasBrokenDecimal || BROKEN_DECIMAL_REGEX.test(foundVal),
+      hasBrokenDecimal: hasBrokenDecimal || BROKEN_DECIMAL_REGEX.test(foundVal) || SUSPECT_LEADING_ZERO.test(foundVal),
       hasMissingLabel: false,
       hasMissingResultWithUnitOrRange: false,
     };

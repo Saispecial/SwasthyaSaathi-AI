@@ -113,7 +113,7 @@ export function App() {
   const [sampleMode, setSampleMode] = useState(false);
   const [isGalleryPhoto, setIsGalleryPhoto] = useState(false);
   const [documentRows, setDocumentRows] = useState<ReconstructedRow[] | null>(null);
-  const [documentSkipped, setDocumentSkipped] = useState(false);
+  const [uncertainRows, setUncertainRows] = useState<ReconstructedRow[]>([]);
   const [showGalleryChooser, setShowGalleryChooser] = useState(false);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const [explaining, setExplaining] = useState(false);
@@ -343,7 +343,7 @@ export function App() {
     setSampleMode(false);
     setDocumentRows(null);
     setIsGalleryPhoto(false);
-    setDocumentSkipped(false);
+    setUncertainRows([]);
     setAllRows([]);
     setShowSamplePicker(false);
     setShowGalleryChooser(false);
@@ -460,7 +460,7 @@ export function App() {
     const result = readGalleryDocument(capture, documentKind);
     setFrozenCapture(capture);
     setDocumentRows(result.readable);
-    setDocumentSkipped(result.skipped > 0 || !result.readable.length);
+    setUncertainRows(result.uncertain);
     setAllRows(result.readable);
     setCameraPhase('idle');
     const activeLanguage = languageRef.current;
@@ -503,7 +503,7 @@ export function App() {
     setAllRows([]);
     setDocumentRows(null);
     setIsGalleryPhoto(true);
-    setDocumentSkipped(false);
+    setUncertainRows([]);
     setAmbiguousPair(null);
     setPendingBelowRow(null);
     setTranslatedLine('');
@@ -800,6 +800,7 @@ export function App() {
     cancelExplanation();
     setFrozenCapture(null);
     setDocumentRows(null);
+    setUncertainRows([]);
     setAllRows([]);
     setSelectedRow(null);
     setAmbiguousPair(null);
@@ -1556,7 +1557,14 @@ export function App() {
               </button>
             )}
 
-            {documentSkipped && <p className="card-panel" role="status">{gallery[3]}</p>}
+            {uncertainRows.length > 0 && (
+              <div className="card-panel" role="status">
+                <p>{gallery[4]}</p>
+                {uncertainRows.some((row) => row.label) && (
+                  <ul>{uncertainRows.filter((row) => row.label).map((row) => <li key={row.id}>{row.label}</li>)}</ul>
+                )}
+              </div>
+            )}
 
             {cameraPhase === 'failed' && cameraPermission === 'denied' && Capacitor.isNativePlatform() && (
               <button className="choice-btn" onClick={() => void SwasthyaOcr.openAppSettings()}>{ui.settings}</button>
@@ -1657,6 +1665,7 @@ export function App() {
                 <strong>{selectedRow.label}</strong>
                 {selectedRow.value && <div className="result-value">{selectedRow.value} {selectedRow.unit}</div>}
                 {selectedRow.range && <div>{ui.range} {selectedRow.range}</div>}
+                {selectedRow.hasUnclearRange && <div>{gallery[5]}</div>}
                 {(explaining || isSpeaking) && <div className="speaking-panel" role="status">
                   <Activity size={23} />{documentKind === 'lab' ? ui.explainingLab : ui.explainingBill}
                 </div>}
